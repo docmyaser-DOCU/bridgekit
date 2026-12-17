@@ -180,6 +180,16 @@ public partial class MainWindow : Window
     /// the app usable are actually there. A green Saved next to an empty run key reads as "set up"
     /// when nothing is set up.
     /// </summary>
+    /// <summary>
+    /// Preparation has its own fields, so it gets its own answer. A pending edit on Status is not
+    /// an unsaved change on Preparation, and saying it is would put a filled Save next to Run checks.
+    /// </summary>
+    private bool PrepFieldsMatchSaved() =>
+        (RunnerBox.Text ?? "").Trim() == _settings.OpenCodeCommand &&
+        (ArgsBox.Text ?? "").Trim() == _settings.OpenCodeArgs &&
+        (WorkDirBox.Text ?? "").Trim() == _settings.WorkspaceDir &&
+        ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400) == _settings.MaxRunSeconds;
+
     private void UpdateSavedIndicators()
     {
         if (!IsSetUp)
@@ -189,26 +199,37 @@ public partial class MainWindow : Window
             PrepSaveStateText.Text = "Not saved";
             PrepSaveStateText.Foreground = Hint;
             SetSaveVisual(true);
+            SetPrepSaveVisual(false);
             UpdateHeadline();
             return;
         }
 
+        var stamp = _savedAt is null ? "Saved" : $"Saved · {_savedAt:HH:mm:ss}";
+
         if (FieldsMatchSaved())
         {
-            var stamp = _savedAt is null ? "Saved" : $"Saved · {_savedAt:HH:mm:ss}";
             SaveStateText.Text = stamp;
             SaveStateText.Foreground = Green;
-            PrepSaveStateText.Text = stamp;
-            PrepSaveStateText.Foreground = Green;
             SetSaveVisual(true);
         }
         else
         {
             SaveStateText.Text = "Unsaved changes";
             SaveStateText.Foreground = Amber;
+            SetSaveVisual(false);
+        }
+
+        if (PrepFieldsMatchSaved())
+        {
+            PrepSaveStateText.Text = stamp;
+            PrepSaveStateText.Foreground = Green;
+            SetPrepSaveVisual(true);
+        }
+        else
+        {
             PrepSaveStateText.Text = "Unsaved changes";
             PrepSaveStateText.Foreground = Amber;
-            SetSaveVisual(false);
+            SetPrepSaveVisual(false);
         }
 
         UpdateHeadline();
@@ -222,13 +243,25 @@ public partial class MainWindow : Window
     /// </summary>
     private void SetSaveVisual(bool saved)
     {
-        foreach (var button in new[] { SaveButton, PrepSaveButton })
-        {
-            if (button is null) continue;
-            var hasPrimary = button.Classes.Contains("primary");
-            if (saved && hasPrimary) button.Classes.Remove("primary");
-            else if (!saved && !hasPrimary) button.Classes.Add("primary");
-        }
+        SetPrimary(SaveButton, !saved);
+    }
+
+    /// <summary>
+    /// Preparation has two buttons that both want to be the filled one, so they take turns: Save is
+    /// filled while there is something to save, and Run checks is filled the rest of the time.
+    /// </summary>
+    private void SetPrepSaveVisual(bool saved)
+    {
+        SetPrimary(PrepSaveButton, !saved);
+        SetPrimary(RunChecksButton, saved);
+    }
+
+    private static void SetPrimary(Button? button, bool primary)
+    {
+        if (button is null) return;
+        var hasPrimary = button.Classes.Contains("primary");
+        if (primary && !hasPrimary) button.Classes.Add("primary");
+        else if (!primary && hasPrimary) button.Classes.Remove("primary");
     }
 
     private void MarkDirty() => UpdateSavedIndicators();
@@ -416,6 +449,14 @@ public partial class MainWindow : Window
     private void CollapseActiveBlock(string summary)
     {
         if (_activeBlock is null) return;
+        // A block with no title is not a task (the "polling ..." line that opens the log), so it is
+        // dropped rather than folded into a summary line that would read as a task that never ran.
+        if (_activeBlock.Title.Length == 0)
+        {
+            _blocks.Remove(_activeBlock);
+            _activeBlock = null;
+            return;
+        }
         _activeBlock.Summary = summary;
         _activeBlock.Collapsed = true;
         _activeBlock = null;
@@ -657,6 +698,7 @@ public partial class MainWindow : Window
 
         JobIdText.Text = job.Id;
         JobPromptText.Text = job.Prompt;
+        JobStateText.IsVisible = false;
         DropButton.IsVisible = true;
         ElapsedBar.Maximum = Math.Max(1, _settings.MaxRunSeconds);
         ElapsedBar.Value = 0;
@@ -714,6 +756,10 @@ public partial class MainWindow : Window
         DropButton.IsVisible = false;
         ElapsedBar.IsVisible = false;
         SetRunState(outcome.Success ? "idle" : "last task failed", outcome.Success ? Grey : Red);
+        JobStateText.Text = published
+            ? $"{outcome.State} in {seconds}s · result sent to the worker"
+            : $"{outcome.State} in {seconds}s · the result did not reach the worker";
+        JobStateText.IsVisible = true;
         ElapsedText.Text = "";
         UpdateLocalRunState();
     }
