@@ -123,7 +123,7 @@ public sealed class BridgeClient : IDisposable
 
         using var request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + path);
         request.Headers.TryAddWithoutValidation("x-oc-key", RunKey);
-        request.Headers.TryAddWithoutValidation("user-agent", "BridgeKit/0.4.0");
+        request.Headers.TryAddWithoutValidation("user-agent", $"BridgeKit/{UpdateService.CurrentVersion}");
         if (jsonBody is not null)
         {
             request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");

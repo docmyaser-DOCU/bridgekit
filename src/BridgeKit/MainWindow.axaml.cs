@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private static readonly IBrush Amber = new SolidColorBrush(Color.Parse("#E3B341"));
     private static readonly IBrush Red = new SolidColorBrush(Color.Parse("#F07178"));
     private static readonly IBrush Grey = new SolidColorBrush(Color.Parse("#5B6472"));
+    private static readonly IBrush Hint = new SolidColorBrush(Color.Parse("#7C8899"));
 
     private readonly ObservableCollection<CheckRow> _checks = new();
     private readonly ObservableCollection<JobRow> _jobs = new();
@@ -141,7 +142,8 @@ public partial class MainWindow : Window
         (RunnerBox.Text ?? "").Trim() == _settings.OpenCodeCommand &&
         (ArgsBox.Text ?? "").Trim() == _settings.OpenCodeArgs &&
         (WorkDirBox.Text ?? "").Trim() == _settings.WorkspaceDir &&
-        ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400) == _settings.MaxRunSeconds;
+        ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400) == _settings.MaxRunSeconds &&
+        (UpdateTokenBox.Text ?? "").Trim() == _settings.UpdateToken;
 
     /// <summary>
     /// A primary (filled) button means "there is something to save". Once the save lands the
@@ -182,9 +184,44 @@ public partial class MainWindow : Window
     {
         ReadFieldsIntoSettings();
         SettingsStore.Save(_settings);
+        var note = PersistSecrets();
         ShowSaved(DateTime.Now);
-        FooterText.Text = "Settings saved to ~/.config/bridgekit/settings.json";
+        FooterText.Text = note;
         RunChecks();
+    }
+
+    /// <summary>
+    /// The update token is a credential, so it never goes into settings.json: it is kept only in
+    /// the encrypted vault. Save therefore has to write the vault as well, otherwise a token the
+    /// user just typed looks saved and is gone at the next start.
+    /// </summary>
+    private string PersistSecrets()
+    {
+        const string settingsOnly = "Settings saved to ~/.config/bridgekit/settings.json";
+        var token = (_settings.UpdateToken ?? "").Trim();
+        var hasToken = token.Length > 0;
+
+        if (_vaultKey is null)
+        {
+            if (!hasToken) return settingsOnly;
+
+            VaultStatus.Foreground = Amber;
+            VaultStatus.Text = "The update token is not stored yet: it is only ever kept in the encrypted vault, and no saved sign-in is open. Choose a passphrase below and press Save sign-in (encrypted).";
+            return "Settings saved, but the update token is not stored: it needs an unlocked saved sign-in. Choose a passphrase and press Save sign-in (encrypted).";
+        }
+
+        // An empty field is a deliberate clear, so the vault is written either way.
+        SecretVault.Save(_vaultKey, _vaultSalt, _vaultIterations,
+            new SecretVault.Payload(_settings.RunKey ?? "", token));
+
+        VaultStatus.Foreground = Green;
+        VaultStatus.Text = hasToken
+            ? $"Saved · {DateTime.Now:HH:mm:ss} — run key and update token sealed with PBKDF2-SHA256 ({_vaultIterations:N0} rounds) + AES-256-GCM. The passphrase is not stored."
+            : $"Saved · {DateTime.Now:HH:mm:ss} — run key sealed with PBKDF2-SHA256 ({_vaultIterations:N0} rounds) + AES-256-GCM, and no update token is stored. The passphrase is not stored.";
+
+        return hasToken
+            ? "Settings saved; the run key and the update token are saved encrypted in the vault."
+            : "Settings saved; the run key is saved encrypted in the vault, and the stored update token is cleared.";
     }
 
     private void ReadFieldsIntoSettings()
@@ -609,6 +646,7 @@ public partial class MainWindow : Window
         }
 
         if (button is not null) button.IsEnabled = false;
+        UpdateMessageText.Foreground = Hint;
         UpdateMessageText.Text = "Checking the update channel…";
         FooterText.Text = "Checking GitHub releases…";
         try
@@ -617,23 +655,37 @@ public partial class MainWindow : Window
             var info = await service.CheckAsync(_settings, CancellationToken.None);
             if (info is null)
             {
-                UpdateMessageText.Text = $"No release found for {_settings.UpdateRepo}. If the repo is private, save a read token first.";
+                UpdateMessageText.Foreground = Red;
+                UpdateMessageText.Text = $"No release found for {_settings.UpdateRepo}.";
+                FooterText.Text = "Update check: no release found. The status and path are in the Update card.";
                 return;
             }
 
             if (!UpdateService.IsNewer(info.Version, UpdateService.CurrentVersion))
             {
+                UpdateMessageText.Foreground = Hint;
                 UpdateMessageText.Text = $"This is the newest version on the update channel (latest release {info.Tag}).";
+                FooterText.Text = "Update check finished: you are on the newest version.";
                 return;
             }
 
             _pendingUpdate = info;
             if (button is not null) button.Content = $"Install v{info.Version}";
+            UpdateMessageText.Foreground = Hint;
             UpdateMessageText.Text = $"v{info.Version} is on the update channel. Press the button again to download, verify and install it.";
+            FooterText.Text = $"Update check finished: v{info.Version} is available.";
+        }
+        catch (UpdateCheckException ex)
+        {
+            UpdateMessageText.Foreground = Red;
+            UpdateMessageText.Text = ex.Message;
+            FooterText.Text = "Update check failed. The HTTP status and path are in the Update card.";
         }
         catch (Exception ex)
         {
+            UpdateMessageText.Foreground = Red;
             UpdateMessageText.Text = "Update check failed: " + ex.Message;
+            FooterText.Text = "Update check failed.";
         }
         finally
         {
@@ -727,6 +779,9 @@ public partial class MainWindow : Window
         _settings.RunKey = opened.Value.Payload.RunKey;
         _settings.UpdateToken = opened.Value.Payload.UpdateToken;
         SetKeyFieldSilently(_settings.RunKey);
+        _loadingFields = true;
+        UpdateTokenBox.Text = _settings.UpdateToken;
+        _loadingFields = false;
 
         UnlockError.IsVisible = false;
         UnlockBox.Text = "";

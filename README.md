@@ -120,7 +120,12 @@ release. Pressing **Check for updates** asks
   replaces the directory and starts the new binary.
 
 The repo is private today, so put a read-only token in the vault (Update token) and the check
-and the download will use it. Releasing is: `VERSION=0.4.1 ./build.sh`, then create a release
+and the download will use it. The token is a credential, so it is never written to
+`settings.json`: it goes into the encrypted vault, which means **Save** writes the vault when a
+token is typed (and says so), and the field is empty while the app is locked. A failed check
+now names the HTTP status and the exact path it asked for, so a 404 from a private repo reads
+as *"HTTP 404 on GET /repos/owner/repo/releases/latest (the repo is private, and GitHub answers
+404 to an anonymous request)"* instead of a vague "no release found". Releasing is: `VERSION=0.4.1 ./build.sh`, then create a release
 tagged `v0.4.1` and attach `publish/bridgekit-0.4.1-linux-x64.tar.gz`.
 
 ## What is different from 0.3.6

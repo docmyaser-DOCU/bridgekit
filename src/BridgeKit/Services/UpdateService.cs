@@ -13,6 +13,27 @@ using System.Threading.Tasks;
 
 namespace BridgeKit.Services;
 
+/// <summary>
+/// A failed update check that carries the facts the user needs to see: the HTTP status, the exact
+/// path that was asked for, and whether a token went with it.
+/// </summary>
+public sealed class UpdateCheckException : Exception
+{
+    public UpdateCheckException(string message, int statusCode, string repo, string path, bool tokenSent)
+        : base(message)
+    {
+        StatusCode = statusCode;
+        Repo = repo;
+        Path = path;
+        TokenSent = tokenSent;
+    }
+
+    public int StatusCode { get; }
+    public string Repo { get; }
+    public string Path { get; }
+    public bool TokenSent { get; }
+}
+
 public sealed record UpdateInfo(
     string Version,
     string Tag,
@@ -52,23 +73,45 @@ public sealed class UpdateService : IDisposable
         var repo = (settings.UpdateRepo ?? "").Trim();
         if (repo.Length == 0) throw new InvalidOperationException("Update repo is not set.");
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/releases/latest");
+        var path = $"/repos/{repo}/releases/latest";
+        var tokenSent = !string.IsNullOrWhiteSpace(settings.UpdateToken);
+        var tokenNote = tokenSent ? "a token was sent" : "no token was sent";
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com" + path);
         request.Headers.TryAddWithoutValidation("accept", "application/vnd.github+json");
-        request.Headers.TryAddWithoutValidation("user-agent", "BridgeKit/0.4.0");
-        if (!string.IsNullOrWhiteSpace(settings.UpdateToken))
+        request.Headers.TryAddWithoutValidation("user-agent", $"BridgeKit/{CurrentVersion}");
+        if (tokenSent)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
         }
 
         using var response = await _http.SendAsync(request, ct);
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        var status = (int)response.StatusCode;
+
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            var why = tokenSent
+                ? "a token was sent, so that token is not accepted for this repo: it has expired, been revoked, or is scoped to a different repository"
+                : "the repo is private, and GitHub answers 404 to an anonymous request";
+            throw new UpdateCheckException(
+                $"No release found for {repo}. HTTP 404 on GET {path} ({why}).", status, repo, path, tokenSent);
+        }
+
         if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
             response.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
-            throw new InvalidOperationException("The update check was refused. The repo is private, so save a read token for it first.");
+            var why = tokenSent
+                ? "the token was not accepted: it has expired, been revoked, or lacks Contents: read on this repo"
+                : "the repo is private, so save a read token for it first";
+            throw new UpdateCheckException(
+                $"The update check was refused. HTTP {status} on GET {path} ({why}; {tokenNote}).", status, repo, path, tokenSent);
         }
 
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new UpdateCheckException(
+                $"The update check failed. HTTP {status} on GET {path} ({tokenNote}).", status, repo, path, tokenSent);
+        }
 
         var json = await response.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
@@ -143,7 +186,7 @@ public sealed class UpdateService : IDisposable
         {
             var first = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
             // GitHub's API answers 403 to a request with no User-Agent; the check sets one, so must this.
-            first.Headers.TryAddWithoutValidation("user-agent", "BridgeKit/0.4.0");
+            first.Headers.TryAddWithoutValidation("user-agent", $"BridgeKit/{CurrentVersion}");
             if (hasToken)
             {
                 first.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
