@@ -535,7 +535,7 @@ public partial class MainWindow : Window
             var info = await service.CheckAsync(_settings, CancellationToken.None);
             if (info is null)
             {
-                UpdateMessageText.Text = "No releases on the update channel yet, so there is nothing to update to.";
+                UpdateMessageText.Text = $"No release found for {_settings.UpdateRepo}. If the repo is private, save a read token first.";
                 return;
             }
 

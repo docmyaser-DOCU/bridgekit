@@ -143,7 +143,7 @@
                 <StackPanel>
                   <TextBlock Text="Update" FontWeight="SemiBold" Foreground="#E8EDF4" />
                   <TextBlock x:Name="UpdateMessageText" Classes="hint" Margin="0,4,0,8"
-                             Text="This is the newest version on the update channel." />
+                             Text="Not checked yet. Press Check for updates." />
                   <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto">
                     <TextBlock Text="Running version" Foreground="#93A1B3" Margin="0,2" />
                     <TextBlock Grid.Column="1" x:Name="UpdateVersionText" Text="0.4.0" Foreground="#E8EDF4" Margin="0,2" />
