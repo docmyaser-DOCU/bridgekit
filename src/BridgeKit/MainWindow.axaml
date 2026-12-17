@@ -90,7 +90,7 @@
         <!-- ============ STATUS ============ -->
         <TabItem Header="Status">
           <ScrollViewer>
-            <StackPanel Margin="8,10,8,10" MaxWidth="900" HorizontalAlignment="Stretch">
+            <StackPanel Margin="8,10,8,10" HorizontalAlignment="Stretch">
               <Border Classes="card" Padding="14">
                 <StackPanel Orientation="Horizontal" Spacing="10">
                   <Ellipse x:Name="HeadlineDot" Width="10" Height="10" Fill="#3DD68C" VerticalAlignment="Center" />
@@ -106,16 +106,17 @@
               <Border Classes="card">
                 <StackPanel>
                   <TextBlock Classes="label" Text="WORKER URL" />
-                  <TextBox x:Name="BaseUrlBox" Watermark="https://wird-study-k7q2.pages.dev" />
+                  <TextBox x:Name="BaseUrlBox" TextChanged="Field_Changed" Watermark="https://wird-study-k7q2.pages.dev" />
                   <TextBlock Classes="label" Text="RUN KEY (OC_RUN_KEY)" />
-                  <TextBox x:Name="KeyBox" PasswordChar="●" Watermark="paste the worker's run key" />
+                  <TextBox x:Name="KeyBox" TextChanged="Field_Changed" PasswordChar="●" Watermark="paste the worker's run key" />
                   <CheckBox x:Name="ShowKeyBox" Content="Show" Foreground="#93A1B3" Margin="0,6,0,0"
                             Checked="ShowKey_Changed" Unchecked="ShowKey_Changed" />
                   <TextBlock Classes="label" Text="SECONDS BETWEEN CLAIMS" />
-                  <TextBox x:Name="PollBox" Width="120" HorizontalAlignment="Left" />
+                  <TextBox x:Name="PollBox" TextChanged="Field_Changed" Width="120" HorizontalAlignment="Left" />
                   <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
-                    <Button Classes="primary" Content="Save" Click="Save_Click" />
+                    <Button x:Name="SaveButton" Classes="primary" Content="Save" Click="Save_Click" />
                     <Button Content="Test connection" Click="Test_Click" />
+                    <TextBlock x:Name="SaveStateText" Text="Saved" Foreground="#3DD68C" VerticalAlignment="Center" />
                     <CheckBox x:Name="AutoStartBox" Content="Start polling when the window opens"
                               VerticalAlignment="Center" Foreground="#93A1B3" />
                   </StackPanel>
@@ -132,7 +133,7 @@
                   <TextBlock Classes="label" Text="REPEAT PASSPHRASE" />
                   <TextBox x:Name="ConfirmPassBox" PasswordChar="●" Watermark="repeat it" />
                   <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,14,0,0">
-                    <Button Classes="primary" Content="Save sign-in (encrypted)" Click="SaveSignIn_Click" />
+                    <Button x:Name="SaveSignInButton" Classes="primary" Content="Save sign-in (encrypted)" Click="SaveSignIn_Click" />
                     <Button Content="Lock now" Click="LockNow_Click" />
                   </StackPanel>
                   <TextBlock x:Name="VaultStatus" Classes="hint" Margin="0,10,0,0" Text="No saved sign-in yet." />
@@ -163,7 +164,7 @@
         <!-- ============ PREPARATION ============ -->
         <TabItem Header="Preparation">
           <ScrollViewer>
-            <StackPanel Margin="8,10,8,10" MaxWidth="900" HorizontalAlignment="Stretch">
+            <StackPanel Margin="8,10,8,10" HorizontalAlignment="Stretch">
               <TextBlock Classes="h1" Text="Runner and sandbox" />
               <TextBlock Classes="hint"
                          Text="What this machine needs before a task can run. Nothing here installs anything: the checks only report what is missing." />
@@ -171,18 +172,19 @@
               <Border Classes="card">
                 <StackPanel>
                   <TextBlock Classes="label" Text="RUNNER COMMAND" />
-                  <TextBox x:Name="RunnerBox" Watermark="opencode" />
+                  <TextBox x:Name="RunnerBox" TextChanged="Field_Changed" Watermark="opencode" />
                   <TextBlock Classes="label" Text="ARGUMENTS ({prompt} is replaced with the task text)" />
-                  <TextBox x:Name="ArgsBox" Watermark="run {prompt}" />
+                  <TextBox x:Name="ArgsBox" TextChanged="Field_Changed" Watermark="run {prompt}" />
                   <TextBlock Classes="label" Text="WORK DIRECTORY" />
-                  <TextBox x:Name="WorkDirBox" Watermark="~/bridgekit-workspace" />
+                  <TextBox x:Name="WorkDirBox" TextChanged="Field_Changed" Watermark="~/bridgekit-workspace" />
                   <TextBlock Classes="label" Text="HARD LIMIT PER TASK (SECONDS)" />
-                  <TextBox x:Name="MaxRunBox" Width="120" HorizontalAlignment="Left" />
+                  <TextBox x:Name="MaxRunBox" TextChanged="Field_Changed" Width="120" HorizontalAlignment="Left" />
                   <CheckBox x:Name="SandboxBox" Content="Run inside bubblewrap when it is installed"
                             Margin="0,12,0,0" Foreground="#93A1B3" />
                   <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
                     <Button Classes="primary" Content="Run checks" Click="Checks_Click" />
-                    <Button Content="Save" Click="Save_Click" />
+                    <Button x:Name="PrepSaveButton" Content="Save" Click="Save_Click" />
+                    <TextBlock x:Name="PrepSaveStateText" Text="Saved" Foreground="#3DD68C" VerticalAlignment="Center" />
                   </StackPanel>
                 </StackPanel>
               </Border>
@@ -274,32 +276,32 @@
         <!-- ============ ADVANCED ============ -->
         <TabItem Header="Advanced">
           <ScrollViewer>
-            <StackPanel Margin="8,10,8,10" MaxWidth="900" HorizontalAlignment="Stretch">
-              <Border Classes="card">
+            <StackPanel Margin="8,10,8,10" HorizontalAlignment="Stretch">
+              <Border Classes="card" Padding="22,20">
                 <StackPanel>
-                  <TextBlock Text="Run my own prompt" FontWeight="SemiBold" Foreground="#E8EDF4" />
-                  <TextBlock Classes="hint" Margin="0,4,0,0"
+                  <TextBlock Text="Run my own prompt" FontWeight="SemiBold" Foreground="#E8EDF4" FontSize="14" />
+                  <TextBlock Classes="hint" Margin="0,6,0,16"
                              Text="Type your prompt here. It is not sent to the worker." />
-                  <TextBox x:Name="OwnPromptBox" AcceptsReturn="True" Height="86" TextWrapping="Wrap"
+                  <TextBox x:Name="OwnPromptBox" AcceptsReturn="True" Height="100" TextWrapping="Wrap"
                            Watermark="what should the runner do?" />
-                  <TextBlock Classes="label" Text="FOLDER IT MAY READ" />
+                  <TextBlock Classes="label" Text="FOLDER IT MAY READ" Margin="0,20,0,6" />
                   <TextBox x:Name="OwnFolderBox" Watermark="/home/you/some-folder" />
-                  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,14,0,0">
+                  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,20,0,0">
                     <Button Content="Check folder" Click="CheckFolder_Click" />
                     <Button Classes="primary" Content="Run read-only" Click="RunOwnPrompt_Click" />
                   </StackPanel>
-                  <TextBlock Classes="label" Text="RESULT" />
-                  <TextBox x:Name="OwnResultBox" IsReadOnly="True" AcceptsReturn="True" Height="120" TextWrapping="Wrap"
+                  <TextBlock Classes="label" Text="RESULT" Margin="0,22,0,6" />
+                  <TextBox x:Name="OwnResultBox" IsReadOnly="True" AcceptsReturn="True" Height="150" TextWrapping="Wrap"
                            FontFamily="Cascadia Mono,DejaVu Sans Mono,monospace" FontSize="12" Text="Nothing has run yet." />
                 </StackPanel>
               </Border>
 
-              <Border Classes="card">
+              <Border Classes="card" Padding="22,20">
                 <StackPanel>
-                  <TextBlock Text="Log" FontWeight="SemiBold" Foreground="#E8EDF4" />
-                  <TextBlock Classes="hint" Margin="0,4,0,0"
+                  <TextBlock Text="Log" FontWeight="SemiBold" Foreground="#E8EDF4" FontSize="14" />
+                  <TextBlock Classes="hint" Margin="0,6,0,16"
                              Text="The last 500 lines only, newest last. It never contains a key or a token." />
-                  <Button Content="Refresh log" Click="RefreshLog_Click" HorizontalAlignment="Left" Margin="0,6,0,10" />
+                  <Button Content="Refresh log" Click="RefreshLog_Click" HorizontalAlignment="Left" Margin="0,0,0,14" />
                   <TextBox x:Name="TailLogBox" IsReadOnly="True" AcceptsReturn="True" Height="220" TextWrapping="NoWrap"
                            FontFamily="Cascadia Mono,DejaVu Sans Mono,monospace" FontSize="12"
                            Background="#0B0F14" />

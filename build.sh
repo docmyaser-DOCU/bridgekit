@@ -20,11 +20,19 @@ dotnet publish "$ROOT/src/BridgeKit/BridgeKit.csproj" \
 chmod +x "$OUT/BridgeKit"
 
 echo "== packaging"
+# The tarball holds one top-level bridgekit/ folder, so a plain `tar -xzf` gives a single
+# directory instead of 200+ loose files in the current one.
+STAGE="$ROOT/publish/stage"
+rm -rf "$STAGE"
+mkdir -p "$STAGE/bridgekit"
+cp -a "$OUT/." "$STAGE/bridgekit/"
 rm -f "$TARBALL"
-tar -czf "$TARBALL" -C "$OUT" .
+tar -czf "$TARBALL" -C "$STAGE" bridgekit
+rm -rf "$STAGE"
 sha256sum "$TARBALL" | tee "$TARBALL.sha256"
 
 echo
 echo "Package:  $TARBALL"
-echo "Run it:   $OUT/BridgeKit"
+echo "Unpack:   tar -xzf $TARBALL   (gives ./bridgekit/)"
+echo "Run it:   ./bridgekit/BridgeKit"
 echo "Attach the .tar.gz to a GitHub release tagged v$VERSION so the Update button can find it."

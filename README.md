@@ -62,6 +62,16 @@ publish/linux-x64/BridgeKit
 runtime: the folder runs on a stock Linux Mint with no installs. Set `VERSION=0.4.1 ./build.sh`
 to build a different version.
 
+The release tarball carries one top-level `bridgekit/` folder, so installing is:
+
+```bash
+tar -xzf bridgekit-0.4.1-linux-x64.tar.gz     # gives ./bridgekit/
+./bridgekit/BridgeKit
+```
+
+Keep that folder as it is: the updater replaces the whole application folder, so nothing of
+yours belongs inside it. Settings and the vault live in `~/.config/bridgekit`.
+
 ## Sign-in and the passphrase lock
 
 The run key is the only credential the app holds, and it is never written in plain text.

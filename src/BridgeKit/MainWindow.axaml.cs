@@ -57,6 +57,7 @@ public partial class MainWindow : Window
     private byte[] _vaultSalt = Array.Empty<byte>();
     private int _vaultIterations = SecretVault.DefaultIterations;
     private bool _locked;
+    private bool _loadingFields;
 
     public MainWindow()
     {
@@ -100,6 +101,7 @@ public partial class MainWindow : Window
 
     private void LoadFields()
     {
+        _loadingFields = true;
         BaseUrlBox.Text = _settings.BaseUrl;
         KeyBox.Text = _settings.RunKey;
         PollBox.Text = _settings.PollSeconds.ToString(CultureInfo.InvariantCulture);
@@ -110,14 +112,48 @@ public partial class MainWindow : Window
         SandboxBox.IsChecked = _settings.UseSandbox;
         AutoStartBox.IsChecked = _settings.AutoStart;
         UpdateTokenBox.Text = _settings.UpdateToken;
+        _loadingFields = false;
+        ShowSaved(DateTime.Now);
     }
 
-    private void Save_Click(object? sender, RoutedEventArgs e)
+    private void Field_Changed(object? sender, TextChangedEventArgs e)
+    {
+        if (_loadingFields) return;
+        MarkDirty();
+    }
+
+    private void MarkDirty()
+    {
+        SaveStateText.Text = "Unsaved changes";
+        SaveStateText.Foreground = Amber;
+        PrepSaveStateText.Text = "Unsaved changes";
+        PrepSaveStateText.Foreground = Amber;
+    }
+
+    private void ShowSaved(DateTime at)
+    {
+        var stamp = $"Saved · {at:HH:mm:ss}";
+        SaveStateText.Text = stamp;
+        SaveStateText.Foreground = Green;
+        PrepSaveStateText.Text = stamp;
+        PrepSaveStateText.Foreground = Green;
+    }
+
+    private async void Save_Click(object? sender, RoutedEventArgs e)
     {
         ReadFieldsIntoSettings();
         SettingsStore.Save(_settings);
+        ShowSaved(DateTime.Now);
         FooterText.Text = "Settings saved to ~/.config/bridgekit/settings.json";
         RunChecks();
+
+        if (sender is Button button)
+        {
+            var original = button.Content;
+            button.Content = "Saved ✓";
+            await Task.Delay(1600);
+            button.Content = original;
+        }
     }
 
     private void ReadFieldsIntoSettings()
@@ -516,6 +552,16 @@ public partial class MainWindow : Window
         TasksSummary.Text = $"{_store.Items.Count} tasks on this machine · {done} done · {failed} failed";
     }
 
+    private async void FlashSaved(Button button, string text)
+    {
+        var original = button.Content;
+        button.Content = text;
+        button.IsEnabled = false;
+        await Task.Delay(1600);
+        button.Content = original;
+        button.IsEnabled = true;
+    }
+
     // ---------- updates ----------
 
     private async void Update_Click(object? sender, RoutedEventArgs e)
@@ -709,5 +755,8 @@ public partial class MainWindow : Window
         ConfirmPassBox.Text = "";
         VaultStatus.Text = $"Saved encrypted to {SecretVault.FilePath} (PBKDF2-SHA256, {_vaultIterations:N0} rounds, AES-256-GCM). The passphrase is not stored.";
         FooterText.Text = "Sign-in saved encrypted.";
+        SettingsStore.Save(_settings);
+        ShowSaved(DateTime.Now);
+        FlashSaved(SaveSignInButton, "Saved ✓");
     }
 }
