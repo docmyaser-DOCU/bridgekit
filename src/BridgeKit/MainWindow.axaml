@@ -252,9 +252,9 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
                       <Border BorderBrush="#1B2431" BorderThickness="0,0,0,1" Padding="14,10">
-                        <Grid ColumnDefinitions="10,250,90,80,*">
+                        <Grid ColumnDefinitions="10,300,80,90,*">
                           <Ellipse Width="8" Height="8" Fill="{Binding Brush}" VerticalAlignment="Center" />
-                          <TextBlock Grid.Column="1" Text="{Binding Id}" Foreground="#E8EDF4"
+                          <TextBlock Grid.Column="1" Text="{Binding Id}" Foreground="#E8EDF4" TextTrimming="CharacterEllipsis"
                                      FontFamily="Cascadia Mono,DejaVu Sans Mono,monospace" FontSize="12" />
                           <TextBlock Grid.Column="2" Text="{Binding State}" Foreground="#93A1B3" />
                           <TextBlock Grid.Column="3" Text="{Binding Duration}" Foreground="#7C8899" />
