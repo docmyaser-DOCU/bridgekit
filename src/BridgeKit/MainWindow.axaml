@@ -1,0 +1,334 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="BridgeKit.MainWindow"
+        Title="Bridge Kit"
+        Width="1120" Height="780" MinWidth="940" MinHeight="660"
+        Background="#0E1116"
+        FontSize="13">
+  <Window.Styles>
+    <Style Selector="TextBlock.h1">
+      <Setter Property="FontSize" Value="17" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="#E8EDF4" />
+      <Setter Property="Margin" Value="0,0,0,2" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="#7C8899" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Margin" Value="0,0,0,10" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="#93A1B3" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Margin" Value="0,10,0,4" />
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="Background" Value="#151B24" />
+      <Setter Property="Foreground" Value="#E8EDF4" />
+      <Setter Property="BorderBrush" Value="#26303D" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="10,7" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="Background" Value="#1F2937" />
+      <Setter Property="Foreground" Value="#E8EDF4" />
+      <Setter Property="BorderBrush" Value="#2C3846" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="14,7" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#1F6FEB" />
+      <Setter Property="BorderBrush" Value="#2F7DF5" />
+    </Style>
+    <Style Selector="TabItem">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Padding" Value="16,8" />
+      <Setter Property="Foreground" Value="#9AA7B8" />
+    </Style>
+    <Style Selector="TabItem:selected">
+      <Setter Property="Foreground" Value="#E8EDF4" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#12171F" />
+      <Setter Property="BorderBrush" Value="#1E2733" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="16" />
+      <Setter Property="Margin" Value="0,0,0,12" />
+    </Style>
+  </Window.Styles>
+
+  <Grid>
+    <DockPanel>
+      <Border DockPanel.Dock="Top" Background="#121820" BorderBrush="#1E2733" BorderThickness="0,0,0,1" Padding="18,13">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Border Width="36" Height="36" CornerRadius="10" Background="#12463A">
+              <TextBlock Text="W" FontSize="18" FontWeight="Bold" Foreground="#4ADE9B"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="Bridge Kit" FontSize="18" FontWeight="SemiBold" Foreground="#E8EDF4" />
+              <TextBlock x:Name="VersionText" Text="v0.4.0 · linux-x64" FontSize="11" Foreground="#7C8899" />
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
+                      VerticalAlignment="Center" Margin="0,0,18,0">
+            <Ellipse x:Name="ConnDot" Width="9" Height="9" Fill="#5B6472" VerticalAlignment="Center" />
+            <TextBlock x:Name="ConnText" Text="not checked yet" Foreground="#93A1B3" VerticalAlignment="Center" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Border DockPanel.Dock="Bottom" Background="#121820" BorderBrush="#1E2733" BorderThickness="0,1,0,0" Padding="18,8">
+        <TextBlock x:Name="FooterText" Text="Ready." Foreground="#7C8899" FontSize="12" />
+      </Border>
+
+      <TabControl x:Name="Tabs" Margin="10,6,10,0">
+
+        <!-- ============ STATUS ============ -->
+        <TabItem Header="Status">
+          <ScrollViewer>
+            <StackPanel Margin="8,10,8,10" MaxWidth="900" HorizontalAlignment="Stretch">
+              <Border Classes="card" Padding="14">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <Ellipse x:Name="HeadlineDot" Width="10" Height="10" Fill="#3DD68C" VerticalAlignment="Center" />
+                  <TextBlock x:Name="HeadlineText" Text="Ready and idle. Nothing is running."
+                             Foreground="#E8EDF4" FontSize="14" VerticalAlignment="Center" />
+                </StackPanel>
+              </Border>
+
+              <TextBlock Classes="h1" Text="Sign-in" />
+              <TextBlock Classes="hint"
+                         Text="The bridge pulls work from the worker itself. Nothing is opened on this machine: every claim is an outbound POST carrying the run key." />
+
+              <Border Classes="card">
+                <StackPanel>
+                  <TextBlock Classes="label" Text="WORKER URL" />
+                  <TextBox x:Name="BaseUrlBox" Watermark="https://wird-study-k7q2.pages.dev" />
+                  <TextBlock Classes="label" Text="RUN KEY (OC_RUN_KEY)" />
+                  <TextBox x:Name="KeyBox" PasswordChar="●" Watermark="paste the worker's run key" />
+                  <CheckBox x:Name="ShowKeyBox" Content="Show" Foreground="#93A1B3" Margin="0,6,0,0"
+                            Checked="ShowKey_Changed" Unchecked="ShowKey_Changed" />
+                  <TextBlock Classes="label" Text="SECONDS BETWEEN CLAIMS" />
+                  <TextBox x:Name="PollBox" Width="120" HorizontalAlignment="Left" />
+                  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
+                    <Button Classes="primary" Content="Save" Click="Save_Click" />
+                    <Button Content="Test connection" Click="Test_Click" />
+                    <CheckBox x:Name="AutoStartBox" Content="Start polling when the window opens"
+                              VerticalAlignment="Center" Foreground="#93A1B3" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card">
+                <StackPanel>
+                  <TextBlock Text="Saved sign-in" FontWeight="SemiBold" Foreground="#E8EDF4" />
+                  <TextBlock Classes="hint" Margin="0,4,0,0"
+                             Text="The run key is kept encrypted, never in plain text: PBKDF2-SHA256 (210,000 rounds) turns your passphrase into a key, and AES-256-GCM seals the sign-in with it. The passphrase itself is never written to disk." />
+                  <TextBlock Classes="label" Text="PASSPHRASE (AT LEAST 8 CHARACTERS)" />
+                  <TextBox x:Name="NewPassBox" PasswordChar="●" Watermark="choose a passphrase" />
+                  <TextBlock Classes="label" Text="REPEAT PASSPHRASE" />
+                  <TextBox x:Name="ConfirmPassBox" PasswordChar="●" Watermark="repeat it" />
+                  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,14,0,0">
+                    <Button Classes="primary" Content="Save sign-in (encrypted)" Click="SaveSignIn_Click" />
+                    <Button Content="Lock now" Click="LockNow_Click" />
+                  </StackPanel>
+                  <TextBlock x:Name="VaultStatus" Classes="hint" Margin="0,10,0,0" Text="No saved sign-in yet." />
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card">
+                <StackPanel>
+                  <TextBlock Text="Update" FontWeight="SemiBold" Foreground="#E8EDF4" />
+                  <TextBlock x:Name="UpdateMessageText" Classes="hint" Margin="0,4,0,8"
+                             Text="This is the newest version on the update channel." />
+                  <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto">
+                    <TextBlock Text="Running version" Foreground="#93A1B3" Margin="0,2" />
+                    <TextBlock Grid.Column="1" x:Name="UpdateVersionText" Text="0.4.0" Foreground="#E8EDF4" Margin="0,2" />
+                    <TextBlock Grid.Row="1" Text="Installed at" Foreground="#93A1B3" Margin="0,2" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="UpdatePathText" Text=""
+                               Foreground="#8B98A9" TextWrapping="Wrap" Margin="0,2" />
+                  </Grid>
+                  <Button Content="Check for updates" Click="Update_Click" Margin="0,14,0,0" HorizontalAlignment="Left" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+        <!-- ============ PREPARATION ============ -->
+        <TabItem Header="Preparation">
+          <ScrollViewer>
+            <StackPanel Margin="8,10,8,10" MaxWidth="900" HorizontalAlignment="Stretch">
+              <TextBlock Classes="h1" Text="Runner and sandbox" />
+              <TextBlock Classes="hint"
+                         Text="What this machine needs before a task can run. Nothing here installs anything: the checks only report what is missing." />
+
+              <Border Classes="card">
+                <StackPanel>
+                  <TextBlock Classes="label" Text="RUNNER COMMAND" />
+                  <TextBox x:Name="RunnerBox" Watermark="opencode" />
+                  <TextBlock Classes="label" Text="ARGUMENTS ({prompt} is replaced with the task text)" />
+                  <TextBox x:Name="ArgsBox" Watermark="run {prompt}" />
+                  <TextBlock Classes="label" Text="WORK DIRECTORY" />
+                  <TextBox x:Name="WorkDirBox" Watermark="~/bridgekit-workspace" />
+                  <TextBlock Classes="label" Text="HARD LIMIT PER TASK (SECONDS)" />
+                  <TextBox x:Name="MaxRunBox" Width="120" HorizontalAlignment="Left" />
+                  <CheckBox x:Name="SandboxBox" Content="Run inside bubblewrap when it is installed"
+                            Margin="0,12,0,0" Foreground="#93A1B3" />
+                  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
+                    <Button Classes="primary" Content="Run checks" Click="Checks_Click" />
+                    <Button Content="Save" Click="Save_Click" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card">
+                <StackPanel>
+                  <TextBlock Text="Checks" FontWeight="SemiBold" Foreground="#E8EDF4" Margin="0,0,0,8" />
+                  <ItemsControl x:Name="ChecksList">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid ColumnDefinitions="14,150,*" Margin="0,0,0,9">
+                          <Ellipse Width="9" Height="9" Fill="{Binding Brush}" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="#E8EDF4" />
+                          <TextBlock Grid.Column="2" Text="{Binding Detail}" Foreground="#8B98A9" TextWrapping="Wrap" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+        <!-- ============ RUN ============ -->
+        <TabItem Header="Run">
+          <Grid Margin="8,10,8,10" RowDefinitions="Auto,Auto,Auto,*">
+            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="14" Margin="0,0,0,12">
+              <Button x:Name="StartStopButton" Classes="primary" Content="Start polling" Click="StartStop_Click" />
+              <Button x:Name="DropButton" Content="Drop current task" Click="Drop_Click" IsEnabled="False" />
+              <Border Background="#151B24" BorderBrush="#26303D" BorderThickness="1" CornerRadius="6" Padding="12,6">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Ellipse x:Name="RunDot" Width="8" Height="8" Fill="#5B6472" VerticalAlignment="Center" />
+                  <TextBlock x:Name="RunStateText" Text="idle" Foreground="#E8EDF4" />
+                </StackPanel>
+              </Border>
+              <TextBlock x:Name="ElapsedText" Text="" Foreground="#93A1B3" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <Border Grid.Row="1" Classes="card" Padding="14" Margin="0,0,0,10">
+              <StackPanel Spacing="4">
+                <TextBlock x:Name="JobIdText" Text="no task yet" Foreground="#E8EDF4" FontWeight="SemiBold" />
+                <TextBlock x:Name="JobPromptText" Text="" Foreground="#9AA7B8" TextWrapping="Wrap" MaxHeight="80" />
+              </StackPanel>
+            </Border>
+
+            <TextBlock Grid.Row="2" Text="RUN LOG" Foreground="#7C8899" FontSize="11" Margin="2,0,0,6" />
+
+            <Border Grid.Row="3" Classes="card" Padding="0" Margin="0">
+              <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                       FontFamily="Cascadia Mono,DejaVu Sans Mono,monospace" FontSize="12"
+                       Background="#0B0F14" BorderThickness="0" CornerRadius="10" Padding="12" />
+            </Border>
+          </Grid>
+        </TabItem>
+
+        <!-- ============ TASKS ============ -->
+        <TabItem Header="Tasks">
+          <Grid Margin="8,10,8,10" RowDefinitions="Auto,*">
+            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="0,0,0,10">
+              <Button Content="Refresh" Click="RefreshTasks_Click" />
+              <Button Content="Clear history" Click="ClearTasks_Click" />
+              <TextBlock x:Name="TasksSummary" Text="" Foreground="#7C8899" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <Border Grid.Row="1" Classes="card" Padding="0">
+              <ScrollViewer>
+                <ItemsControl x:Name="JobsList">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border BorderBrush="#1B2431" BorderThickness="0,0,0,1" Padding="14,10">
+                        <Grid ColumnDefinitions="10,250,90,80,*">
+                          <Ellipse Width="8" Height="8" Fill="{Binding Brush}" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Text="{Binding Id}" Foreground="#E8EDF4"
+                                     FontFamily="Cascadia Mono,DejaVu Sans Mono,monospace" FontSize="12" />
+                          <TextBlock Grid.Column="2" Text="{Binding State}" Foreground="#93A1B3" />
+                          <TextBlock Grid.Column="3" Text="{Binding Duration}" Foreground="#7C8899" />
+                          <TextBlock Grid.Column="4" Text="{Binding Prompt}" Foreground="#8B98A9" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Border>
+          </Grid>
+        </TabItem>
+
+        <!-- ============ ADVANCED ============ -->
+        <TabItem Header="Advanced">
+          <ScrollViewer>
+            <StackPanel Margin="8,10,8,10" MaxWidth="900" HorizontalAlignment="Stretch">
+              <Border Classes="card">
+                <StackPanel>
+                  <TextBlock Text="Run my own prompt" FontWeight="SemiBold" Foreground="#E8EDF4" />
+                  <TextBlock Classes="hint" Margin="0,4,0,0"
+                             Text="Type your prompt here. It is not sent to the worker." />
+                  <TextBox x:Name="OwnPromptBox" AcceptsReturn="True" Height="86" TextWrapping="Wrap"
+                           Watermark="what should the runner do?" />
+                  <TextBlock Classes="label" Text="FOLDER IT MAY READ" />
+                  <TextBox x:Name="OwnFolderBox" Watermark="/home/you/some-folder" />
+                  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,14,0,0">
+                    <Button Content="Check folder" Click="CheckFolder_Click" />
+                    <Button Classes="primary" Content="Run read-only" Click="RunOwnPrompt_Click" />
+                  </StackPanel>
+                  <TextBlock Classes="label" Text="RESULT" />
+                  <TextBox x:Name="OwnResultBox" IsReadOnly="True" AcceptsReturn="True" Height="120" TextWrapping="Wrap"
+                           FontFamily="Cascadia Mono,DejaVu Sans Mono,monospace" FontSize="12" Text="Nothing has run yet." />
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card">
+                <StackPanel>
+                  <TextBlock Text="Log" FontWeight="SemiBold" Foreground="#E8EDF4" />
+                  <TextBlock Classes="hint" Margin="0,4,0,0"
+                             Text="The last 500 lines only, newest last. It never contains a key or a token." />
+                  <Button Content="Refresh log" Click="RefreshLog_Click" HorizontalAlignment="Left" Margin="0,6,0,10" />
+                  <TextBox x:Name="TailLogBox" IsReadOnly="True" AcceptsReturn="True" Height="220" TextWrapping="NoWrap"
+                           FontFamily="Cascadia Mono,DejaVu Sans Mono,monospace" FontSize="12"
+                           Background="#0B0F14" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+      </TabControl>
+    </DockPanel>
+
+    <Border x:Name="LockOverlay" Background="#0E1116" IsVisible="False">
+      <StackPanel Width="430" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+        <Border Width="46" Height="46" CornerRadius="12" Background="#12463A" HorizontalAlignment="Left">
+          <TextBlock Text="W" FontSize="22" FontWeight="Bold" Foreground="#4ADE9B"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <TextBlock Text="Locked" FontSize="24" FontWeight="SemiBold" Foreground="#E8EDF4" />
+        <TextBlock Text="Type your passphrase to open the saved sign-in."
+                   Foreground="#93A1B3" TextWrapping="Wrap" Margin="0,0,0,4" />
+        <TextBox x:Name="UnlockBox" PasswordChar="●" Watermark="passphrase" />
+        <CheckBox x:Name="ShowPassBox" Content="Show" Foreground="#93A1B3"
+                  Checked="ShowPass_Changed" Unchecked="ShowPass_Changed" />
+        <Button Classes="primary" Content="Unlock" Click="Unlock_Click"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        <Button Content="Forgot it? Sign in again" Click="Forgot_Click"
+                Background="Transparent" BorderThickness="0" Foreground="#5AA9FF"
+                HorizontalAlignment="Left" Padding="0" />
+        <TextBlock x:Name="UnlockError" Foreground="#F07178" TextWrapping="Wrap" IsVisible="False" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

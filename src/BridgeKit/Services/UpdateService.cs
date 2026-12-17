@@ -1,0 +1,196 @@
+using System;
+using System.Diagnostics;
+using System.Formats.Tar;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace BridgeKit.Services;
+
+public sealed record UpdateInfo(
+    string Version,
+    string Tag,
+    string PageUrl,
+    string? AssetUrl,
+    string? AssetName,
+    string? Sha256,
+    string Notes);
+
+/// <summary>
+/// The Update button. Releases live in the app's own GitHub repo; each release carries a
+/// linux-x64 tarball built by build.sh. The app compares the newest tag with its own version,
+/// downloads the tarball, checks its SHA-256, unpacks it next to the running copy and swaps the
+/// directory over after the process exits. The repo is private today, so a token can be stored
+/// in settings for the check and the download.
+/// </summary>
+public sealed class UpdateService : IDisposable
+{
+    public const string CurrentVersion = "0.4.0";
+
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(60) };
+
+    public void Dispose() => _http.Dispose();
+
+    public async Task<UpdateInfo?> CheckAsync(AppSettings settings, CancellationToken ct)
+    {
+        var repo = (settings.UpdateRepo ?? "").Trim();
+        if (repo.Length == 0) throw new InvalidOperationException("Update repo is not set.");
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/releases/latest");
+        request.Headers.TryAddWithoutValidation("accept", "application/vnd.github+json");
+        request.Headers.TryAddWithoutValidation("user-agent", "BridgeKit/0.4.0");
+        if (!string.IsNullOrWhiteSpace(settings.UpdateToken))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
+        }
+
+        using var response = await _http.SendAsync(request, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+
+        var json = await response.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+        var pageUrl = root.TryGetProperty("html_url", out var h) ? h.GetString() ?? "" : "";
+        var notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+
+        string? assetUrl = null, assetName = null, sha = null;
+        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var asset in assets.EnumerateArray())
+            {
+                var name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                if (!name.Contains("linux-x64", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)) continue;
+
+                assetUrl = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+                assetName = name;
+                if (asset.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String)
+                {
+                    var digest = d.GetString() ?? "";
+                    if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) sha = digest[7..];
+                }
+
+                break;
+            }
+        }
+
+        return new UpdateInfo(tag.TrimStart('v', 'V'), tag, pageUrl, assetUrl, assetName, sha, notes);
+    }
+
+    public static bool IsNewer(string candidate, string current)
+    {
+        static Version Parse(string v)
+        {
+            var clean = v.TrimStart('v', 'V').Split('-', '+')[0];
+            return Version.TryParse(clean, out var parsed) ? parsed : new Version(0, 0);
+        }
+
+        return Parse(candidate) > Parse(current);
+    }
+
+    public async Task<string> DownloadAndStageAsync(UpdateInfo info, AppSettings settings, Action<string> log, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(info.AssetUrl))
+            throw new InvalidOperationException("That release has no linux-x64 tarball.");
+
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".local", "share", "bridgekit", "updates", info.Version);
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        Directory.CreateDirectory(root);
+
+        var tarball = Path.Combine(root, info.AssetName ?? "bridgekit.tar.gz");
+        log($"downloading {info.AssetUrl}");
+
+        using (var request = new HttpRequestMessage(HttpMethod.Get, info.AssetUrl))
+        {
+            if (!string.IsNullOrWhiteSpace(settings.UpdateToken))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
+            }
+
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            response.EnsureSuccessStatusCode();
+            await using var file = File.Create(tarball);
+            await response.Content.CopyToAsync(file, ct);
+        }
+
+        if (!string.IsNullOrWhiteSpace(info.Sha256))
+        {
+            await using var stream = File.OpenRead(tarball);
+            var hash = await SHA256.HashDataAsync(stream, ct);
+            var actual = Convert.ToHexString(hash).ToLowerInvariant();
+            if (!string.Equals(actual, info.Sha256.ToLowerInvariant(), StringComparison.Ordinal))
+                throw new InvalidOperationException($"SHA-256 mismatch: got {actual}, expected {info.Sha256}.");
+            log("sha256 verified");
+        }
+        else
+        {
+            log("no digest on the release asset, skipping the checksum check");
+        }
+
+        var extractDir = Path.Combine(root, "app");
+        Directory.CreateDirectory(extractDir);
+        await using (var stream = File.OpenRead(tarball))
+        {
+            using var gzip = new GZipStream(stream, CompressionMode.Decompress);
+            await Task.Run(() => TarFile.ExtractToDirectory(gzip, extractDir, overwriteFiles: true), ct);
+        }
+
+        var executable = FindExecutable(extractDir);
+        if (executable is null) throw new InvalidOperationException("The tarball does not contain a BridgeKit executable.");
+
+        log($"staged at {Path.GetDirectoryName(executable)}");
+        return Path.GetDirectoryName(executable)!;
+    }
+
+    private static string? FindExecutable(string dir)
+    {
+        foreach (var candidate in Directory.EnumerateFiles(dir, "BridgeKit", SearchOption.AllDirectories))
+        {
+            return candidate;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Hands the swap to a small shell script: it waits for this process to exit, moves the old
+    /// directory aside, puts the new one in its place and starts it again.
+    /// </summary>
+    public static void LaunchSwap(string stagedDir, string currentDir, Action<string> log)
+    {
+        var script = Path.Combine(Path.GetTempPath(), $"bridgekit-update-{DateTime.UtcNow:HHmmss}.sh");
+        var backup = currentDir.TrimEnd('/') + ".old";
+        var body = $"""
+            #!/bin/bash
+            set -e
+            pid=$1
+            while kill -0 "$pid" 2>/dev/null; do sleep 0.3; done
+            rm -rf "{backup}"
+            mv "{currentDir}" "{backup}"
+            cp -a "{stagedDir}" "{currentDir}"
+            rm -rf "{backup}"
+            nohup "{currentDir}/BridgeKit" >/dev/null 2>&1 &
+            """;
+        File.WriteAllText(script, body);
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var startInfo = new ProcessStartInfo("/bin/bash")
+        {
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add(script);
+        startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+        Process.Start(startInfo);
+        log("update staged; the app will restart into the new version");
+    }
+}
