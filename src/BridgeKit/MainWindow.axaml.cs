@@ -382,15 +382,28 @@ public partial class MainWindow : Window
         RefreshJobs();
 
         AppendLog($"--- {outcome.State} in {seconds}s ---");
-        try
+
+        // The result must reach the worker even when the run failed, was stopped, or the network
+        // hiccuped, so this is the one step that gets retries.
+        var published = false;
+        for (var attempt = 1; attempt <= 3 && !published; attempt++)
         {
-            await client.PublishResultAsync(job.Id, outcome.State, outcome.Output, ct);
-            AppendLog("result published to /api/oc/result");
+            try
+            {
+                await client.PublishResultAsync(job.Id, outcome.State, outcome.Output, CancellationToken.None);
+                published = true;
+                AppendLog($"result published to /api/oc/result ({outcome.State}, {BridgeClient.TrimTail(outcome.Output, 8000).Length} chars)");
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"publishing the result failed (attempt {attempt} of 3): {ex.Message}");
+                if (attempt < 3) await Task.Delay(2000);
+            }
         }
-        catch (Exception ex)
+
+        if (!published)
         {
-            AppendLog("publishing the result failed: " + ex.Message);
-            FooterText.Text = "The result could not be published. The worker will requeue the task at 400s.";
+            FooterText.Text = "The result could not be published after three tries. The worker will put the task back in the queue at 400s.";
         }
 
         _current = null;
@@ -652,9 +665,16 @@ public partial class MainWindow : Window
         UnlockError.IsVisible = false;
         UnlockBox.Text = "";
         _settings.RunKey = "";
-        KeyBox.Text = "";
+        SetKeyFieldSilently("");
         SetRunState("locked", Grey);
         UnlockBox.Focus();
+    }
+
+    private void SetKeyFieldSilently(string value)
+    {
+        _loadingFields = true;
+        KeyBox.Text = value;
+        _loadingFields = false;
     }
 
     private void UnlockUi()
@@ -685,12 +705,13 @@ public partial class MainWindow : Window
         _vaultIterations = opened.Value.Iterations;
         _settings.RunKey = opened.Value.Payload.RunKey;
         _settings.UpdateToken = opened.Value.Payload.UpdateToken;
-        KeyBox.Text = _settings.RunKey;
+        SetKeyFieldSilently(_settings.RunKey);
 
         UnlockError.IsVisible = false;
         UnlockBox.Text = "";
         UnlockUi();
         VaultStatus.Text = "Saved sign-in open. The file on disk stays encrypted.";
+        ShowSaved(DateTime.Now);
         FooterText.Text = "Unlocked.";
         SetRunState("idle", Grey);
 
@@ -703,7 +724,7 @@ public partial class MainWindow : Window
         _vaultKey = null;
         _vaultSalt = Array.Empty<byte>();
         _settings.RunKey = "";
-        KeyBox.Text = "";
+        SetKeyFieldSilently("");
         UnlockUi();
         SetRunState("idle", Grey);
         VaultStatus.Text = "Saved sign-in deleted. Paste the run key and save it again with a new passphrase.";

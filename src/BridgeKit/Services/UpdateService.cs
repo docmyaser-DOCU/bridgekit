@@ -17,6 +17,7 @@ public sealed record UpdateInfo(
     string Tag,
     string PageUrl,
     string? AssetUrl,
+    string? AssetApiUrl,
     string? AssetName,
     string? Sha256,
     string Notes);
@@ -67,7 +68,7 @@ public sealed class UpdateService : IDisposable
         var pageUrl = root.TryGetProperty("html_url", out var h) ? h.GetString() ?? "" : "";
         var notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
 
-        string? assetUrl = null, assetName = null, sha = null;
+        string? assetUrl = null, assetApiUrl = null, assetName = null, sha = null;
         if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
         {
             foreach (var asset in assets.EnumerateArray())
@@ -77,6 +78,7 @@ public sealed class UpdateService : IDisposable
                 if (!name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)) continue;
 
                 assetUrl = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+                assetApiUrl = asset.TryGetProperty("url", out var au) ? au.GetString() : null;
                 assetName = name;
                 if (asset.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String)
                 {
@@ -88,7 +90,7 @@ public sealed class UpdateService : IDisposable
             }
         }
 
-        return new UpdateInfo(tag.TrimStart('v', 'V'), tag, pageUrl, assetUrl, assetName, sha, notes);
+        return new UpdateInfo(tag.TrimStart('v', 'V'), tag, pageUrl, assetUrl, assetApiUrl, assetName, sha, notes);
     }
 
     public static bool IsNewer(string candidate, string current)
@@ -104,7 +106,7 @@ public sealed class UpdateService : IDisposable
 
     public async Task<string> DownloadAndStageAsync(UpdateInfo info, AppSettings settings, Action<string> log, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(info.AssetUrl))
+        if (string.IsNullOrWhiteSpace(info.AssetUrl) && string.IsNullOrWhiteSpace(info.AssetApiUrl))
             throw new InvalidOperationException("That release has no linux-x64 tarball.");
 
         var root = Path.Combine(
@@ -114,13 +116,21 @@ public sealed class UpdateService : IDisposable
         Directory.CreateDirectory(root);
 
         var tarball = Path.Combine(root, info.AssetName ?? "bridgekit.tar.gz");
-        log($"downloading {info.AssetUrl}");
 
-        using (var request = new HttpRequestMessage(HttpMethod.Get, info.AssetUrl))
+        // On a private repo the public download URL answers 404 to a token; the API asset URL
+        // with Accept: application/octet-stream is the route that works for both cases.
+        var hasToken = !string.IsNullOrWhiteSpace(settings.UpdateToken);
+        var downloadUrl = hasToken && !string.IsNullOrWhiteSpace(info.AssetApiUrl)
+            ? info.AssetApiUrl!
+            : info.AssetUrl!;
+        log($"downloading {downloadUrl}");
+
+        using (var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl))
         {
-            if (!string.IsNullOrWhiteSpace(settings.UpdateToken))
+            if (hasToken)
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
+                request.Headers.TryAddWithoutValidation("accept", "application/octet-stream");
             }
 
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);

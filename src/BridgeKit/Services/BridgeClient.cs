@@ -87,8 +87,9 @@ public sealed class BridgeClient : IDisposable
 
     public async Task<string> PublishResultAsync(string id, string state, string output, CancellationToken ct = default)
     {
-        // The worker stores out up to 8000 characters; trim here so nothing is silently cut mid-report.
-        var trimmed = Trim(output, 8000);
+        // The worker stores out up to 8000 characters. Keep the end of a long run, because the
+        // tail carries the result and the error; say plainly that the head was dropped.
+        var trimmed = TrimTail(output, 8000);
         var body = JsonSerializer.Serialize(new { id, state, @out = trimmed });
         using var response = await PostAsync("/api/oc/result", body, ct);
         var raw = await response.Content.ReadAsStringAsync(ct);
@@ -150,6 +151,17 @@ public sealed class BridgeClient : IDisposable
 
     private static int Int(JsonElement e, string name)
         => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : 0;
+
+    /// <summary>Keep the last <paramref name="max"/> characters, marking what was dropped.</summary>
+    public static string TrimTail(string? value, int max)
+    {
+        var text = value ?? "";
+        if (text.Length <= max) return text;
+
+        const string marker = "[... earlier output dropped, showing the end of the run ...]\n";
+        var keep = Math.Max(0, max - marker.Length);
+        return marker + text[^keep..];
+    }
 
     public static string Trim(string? value, int max)
     {
