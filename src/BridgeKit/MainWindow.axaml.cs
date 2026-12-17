@@ -143,12 +143,29 @@ public partial class MainWindow : Window
         (WorkDirBox.Text ?? "").Trim() == _settings.WorkspaceDir &&
         ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400) == _settings.MaxRunSeconds;
 
+    /// <summary>
+    /// A primary (filled) button means "there is something to save". Once the save lands the
+    /// buttons go back to the neutral style and the line next to them carries the confirmation,
+    /// so a filled button never sits there looking pending.
+    /// </summary>
+    private void SetSaveVisual(bool saved)
+    {
+        foreach (var button in new[] { SaveButton, PrepSaveButton, SaveSignInButton })
+        {
+            if (button is null) continue;
+            var hasPrimary = button.Classes.Contains("primary");
+            if (saved && hasPrimary) button.Classes.Remove("primary");
+            else if (!saved && !hasPrimary) button.Classes.Add("primary");
+        }
+    }
+
     private void MarkDirty()
     {
         SaveStateText.Text = "Unsaved changes";
         SaveStateText.Foreground = Amber;
         PrepSaveStateText.Text = "Unsaved changes";
         PrepSaveStateText.Foreground = Amber;
+        SetSaveVisual(false);
     }
 
     private void ShowSaved(DateTime at)
@@ -158,23 +175,16 @@ public partial class MainWindow : Window
         SaveStateText.Foreground = Green;
         PrepSaveStateText.Text = stamp;
         PrepSaveStateText.Foreground = Green;
+        SetSaveVisual(true);
     }
 
-    private async void Save_Click(object? sender, RoutedEventArgs e)
+    private void Save_Click(object? sender, RoutedEventArgs e)
     {
         ReadFieldsIntoSettings();
         SettingsStore.Save(_settings);
         ShowSaved(DateTime.Now);
         FooterText.Text = "Settings saved to ~/.config/bridgekit/settings.json";
         RunChecks();
-
-        if (sender is Button button)
-        {
-            var original = button.Content;
-            button.Content = "Saved ✓";
-            await Task.Delay(1600);
-            button.Content = original;
-        }
     }
 
     private void ReadFieldsIntoSettings()
@@ -586,16 +596,6 @@ public partial class MainWindow : Window
         TasksSummary.Text = $"{_store.Items.Count} tasks on this machine · {done} done · {failed} failed";
     }
 
-    private async void FlashSaved(Button button, string text)
-    {
-        var original = button.Content;
-        button.Content = text;
-        button.IsEnabled = false;
-        await Task.Delay(1600);
-        button.Content = original;
-        button.IsEnabled = true;
-    }
-
     // ---------- updates ----------
 
     private async void Update_Click(object? sender, RoutedEventArgs e)
@@ -760,10 +760,13 @@ public partial class MainWindow : Window
 
     private void SaveSignIn_Click(object? sender, RoutedEventArgs e)
     {
+        VaultStatus.Foreground = Red;
+        SetSaveVisual(false);
+
         var runKey = (KeyBox.Text ?? "").Trim();
         if (runKey.Length == 0)
         {
-            VaultStatus.Text = "Paste the run key first, then save the sign-in.";
+            VaultStatus.Text = "Nothing saved: paste the run key first.";
             return;
         }
 
@@ -774,13 +777,13 @@ public partial class MainWindow : Window
 
             if (passphrase.Length < 8)
             {
-                VaultStatus.Text = "Choose a passphrase of at least 8 characters.";
+                VaultStatus.Text = $"Nothing saved: the passphrase is {passphrase.Length} characters, and it needs at least 8.";
                 return;
             }
 
             if (!string.Equals(passphrase, confirm, StringComparison.Ordinal))
             {
-                VaultStatus.Text = "The two passphrases do not match.";
+                VaultStatus.Text = "Nothing saved: the two passphrases do not match.";
                 return;
             }
 
@@ -795,10 +798,10 @@ public partial class MainWindow : Window
 
         NewPassBox.Text = "";
         ConfirmPassBox.Text = "";
-        VaultStatus.Text = $"Saved encrypted to {SecretVault.FilePath} (PBKDF2-SHA256, {_vaultIterations:N0} rounds, AES-256-GCM). The passphrase is not stored.";
+        VaultStatus.Foreground = Green;
+        VaultStatus.Text = $"Saved · {DateTime.Now:HH:mm:ss} — encrypted with PBKDF2-SHA256 ({_vaultIterations:N0} rounds) + AES-256-GCM. The passphrase is not stored.";
         FooterText.Text = "Sign-in saved encrypted.";
         SettingsStore.Save(_settings);
         ShowSaved(DateTime.Now);
-        FlashSaved(SaveSignInButton, "Saved ✓");
     }
 }
