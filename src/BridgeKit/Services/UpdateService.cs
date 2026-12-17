@@ -125,18 +125,38 @@ public sealed class UpdateService : IDisposable
             : info.AssetUrl!;
         log($"downloading {downloadUrl}");
 
-        using (var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl))
+        // GitHub answers the asset route with a redirect to a signed storage URL. The token must
+        // not follow it there (the storage host rejects a request that carries both), so redirects
+        // are followed by hand and only the first hop is authenticated.
+        using (var handler = new HttpClientHandler { AllowAutoRedirect = false })
+        using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) })
         {
+            var first = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
             if (hasToken)
             {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
-                request.Headers.TryAddWithoutValidation("accept", "application/octet-stream");
+                first.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
+                first.Headers.TryAddWithoutValidation("accept", "application/octet-stream");
             }
 
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
-            await using var file = File.Create(tarball);
-            await response.Content.CopyToAsync(file, ct);
+            var response = await http.SendAsync(first, HttpCompletionOption.ResponseHeadersRead, ct);
+            var hops = 0;
+            while ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && hops++ < 5)
+            {
+                var location = response.Headers.Location;
+                if (location is null) break;
+
+                var next = new HttpRequestMessage(HttpMethod.Get, location);
+                next.Headers.TryAddWithoutValidation("accept", "application/octet-stream");
+                response.Dispose();
+                response = await http.SendAsync(next, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+
+            using (response)
+            {
+                response.EnsureSuccessStatusCode();
+                await using var file = File.Create(tarball);
+                await response.Content.CopyToAsync(file, ct);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(info.Sha256))
