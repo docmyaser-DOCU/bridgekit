@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
@@ -6,6 +7,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
@@ -26,9 +28,22 @@ public sealed class JobRow
 {
     public required string Id { get; init; }
     public required string State { get; init; }
+    public required string When { get; init; }
     public required string Duration { get; init; }
     public required string Prompt { get; init; }
     public required IBrush Brush { get; init; }
+}
+
+/// <summary>
+/// One task's block in the run log. When a new task starts, the previous block collapses to a
+/// single line, so a failure can never be read next to the success that came before it.
+/// </summary>
+public sealed class LogBlock
+{
+    public required string Title { get; init; }
+    public StringBuilder Lines { get; } = new();
+    public bool Collapsed { get; set; }
+    public string Summary { get; set; } = "";
 }
 
 public partial class MainWindow : Window
@@ -41,7 +56,13 @@ public partial class MainWindow : Window
 
     private readonly ObservableCollection<CheckRow> _checks = new();
     private readonly ObservableCollection<JobRow> _jobs = new();
-    private readonly StringBuilder _log = new();
+    private readonly List<LogBlock> _blocks = new();
+    private LogBlock? _activeBlock;
+    private DispatcherTimer? _statusTimer;
+    private DispatcherTimer? _scrollTimer;
+    private bool _runnerBlocked;
+    private string _runState = "idle";
+    private IBrush _runBrush = Grey;
 
     private AppSettings _settings;
     private JobStore _store;
@@ -59,6 +80,8 @@ public partial class MainWindow : Window
     private int _vaultIterations = SecretVault.DefaultIterations;
     private bool _locked;
     private bool _loadingFields;
+    private DateTime? _savedAt;
+    private string? _lastSummary;
 
     public MainWindow()
     {
@@ -83,10 +106,16 @@ public partial class MainWindow : Window
             if (_current is not null)
             {
                 var elapsed = (int)(DateTime.UtcNow - _runStarted).TotalSeconds;
-                ElapsedText.Text = $"{elapsed}s of {_settings.MaxRunSeconds}s";
+                ElapsedBar.Maximum = Math.Max(1, _settings.MaxRunSeconds);
+                ElapsedBar.Value = Math.Min(elapsed, _settings.MaxRunSeconds);
+                ElapsedText.Text = $"{elapsed}s";
             }
         };
         _timer.Start();
+        RenderLog();
+        UpdateSavedIndicators();
+        EnsureLauncher();
+        _ = UpdateStorageLineAsync();
 
         Closing += (_, _) => StopPolling();
 
@@ -115,25 +144,25 @@ public partial class MainWindow : Window
         UpdateTokenBox.Text = _settings.UpdateToken;
         KeyringBox.IsChecked = _settings.RememberOnThisComputer;
         _loadingFields = false;
-        ShowSaved(DateTime.Now);
+        UpdateSignInHint();
+        UpdateSavedIndicators();
+    }
+
+    private bool IsSetUp =>
+        (KeyBox.Text ?? _settings.RunKey ?? "").Trim().Length > 0 &&
+        BridgeClient.Normalize(BaseUrlBox.Text ?? _settings.BaseUrl ?? "").Length > 0;
+
+    private void UpdateSignInHint()
+    {
+        var seconds = ParseInt(PollBox.Text, _settings.PollSeconds, 3, 3600);
+        SignInHint.Text = $"This machine checks for work every {seconds} seconds. Nothing connects to it.";
     }
 
     private void Field_Changed(object? sender, TextChangedEventArgs e)
     {
         if (_loadingFields) return;
-
-        // A control can raise TextChanged once it is realized, with the value unchanged, so
-        // compare against what is stored instead of trusting the event.
-        if (FieldsMatchSaved())
-        {
-            SaveStateText.Text = "Saved";
-            SaveStateText.Foreground = Green;
-            PrepSaveStateText.Text = "Saved";
-            PrepSaveStateText.Foreground = Green;
-            return;
-        }
-
-        MarkDirty();
+        UpdateSignInHint();
+        UpdateSavedIndicators();
     }
 
     private bool FieldsMatchSaved() =>
@@ -147,13 +176,53 @@ public partial class MainWindow : Window
         (UpdateTokenBox.Text ?? "").Trim() == _settings.UpdateToken;
 
     /// <summary>
+    /// "Saved" is a claim about the fields on screen, so it only appears once the fields that make
+    /// the app usable are actually there. A green Saved next to an empty run key reads as "set up"
+    /// when nothing is set up.
+    /// </summary>
+    private void UpdateSavedIndicators()
+    {
+        if (!IsSetUp)
+        {
+            SaveStateText.Text = "Not saved";
+            SaveStateText.Foreground = Hint;
+            PrepSaveStateText.Text = "Not saved";
+            PrepSaveStateText.Foreground = Hint;
+            SetSaveVisual(true);
+            UpdateHeadline();
+            return;
+        }
+
+        if (FieldsMatchSaved())
+        {
+            var stamp = _savedAt is null ? "Saved" : $"Saved · {_savedAt:HH:mm:ss}";
+            SaveStateText.Text = stamp;
+            SaveStateText.Foreground = Green;
+            PrepSaveStateText.Text = stamp;
+            PrepSaveStateText.Foreground = Green;
+            SetSaveVisual(true);
+        }
+        else
+        {
+            SaveStateText.Text = "Unsaved changes";
+            SaveStateText.Foreground = Amber;
+            PrepSaveStateText.Text = "Unsaved changes";
+            PrepSaveStateText.Foreground = Amber;
+            SetSaveVisual(false);
+        }
+
+        UpdateHeadline();
+    }
+
+    /// <summary>
     /// A primary (filled) button means "there is something to save". Once the save lands the
     /// buttons go back to the neutral style and the line next to them carries the confirmation,
-    /// so a filled button never sits there looking pending.
+    /// so a filled button never sits there looking pending. Save sign-in is never primary: one
+    /// filled button per screen, and on Status that is Save.
     /// </summary>
     private void SetSaveVisual(bool saved)
     {
-        foreach (var button in new[] { SaveButton, PrepSaveButton, SaveSignInButton })
+        foreach (var button in new[] { SaveButton, PrepSaveButton })
         {
             if (button is null) continue;
             var hasPrimary = button.Classes.Contains("primary");
@@ -162,23 +231,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private void MarkDirty()
-    {
-        SaveStateText.Text = "Unsaved changes";
-        SaveStateText.Foreground = Amber;
-        PrepSaveStateText.Text = "Unsaved changes";
-        PrepSaveStateText.Foreground = Amber;
-        SetSaveVisual(false);
-    }
+    private void MarkDirty() => UpdateSavedIndicators();
 
     private void ShowSaved(DateTime at)
     {
-        var stamp = $"Saved · {at:HH:mm:ss}";
-        SaveStateText.Text = stamp;
-        SaveStateText.Foreground = Green;
-        PrepSaveStateText.Text = stamp;
-        PrepSaveStateText.Foreground = Green;
-        SetSaveVisual(true);
+        _savedAt = at;
+        UpdateSavedIndicators();
     }
 
     private void Save_Click(object? sender, RoutedEventArgs e)
@@ -187,7 +245,7 @@ public partial class MainWindow : Window
         SettingsStore.Save(_settings);
         var note = PersistSecrets();
         ShowSaved(DateTime.Now);
-        FooterText.Text = note;
+        SetStatus(note);
         RunChecks();
     }
 
@@ -209,7 +267,7 @@ public partial class MainWindow : Window
 
             VaultStatus.Foreground = Amber;
             VaultStatus.Text = "The update token is not stored yet: it is only ever kept in the encrypted vault, and no saved sign-in is open. Choose a passphrase below and press Save sign-in (encrypted).";
-            return lead + ", but the update token is not stored: it needs an unlocked saved sign-in. Choose a passphrase and press Save sign-in (encrypted).";
+            return lead + ", but the update token is not stored: it needs an unlocked saved sign-in.";
         }
 
         // An empty field is a deliberate clear, so the vault is written either way.
@@ -218,8 +276,10 @@ public partial class MainWindow : Window
 
         VaultStatus.Foreground = Green;
         VaultStatus.Text = hasToken
-            ? $"Saved · {DateTime.Now:HH:mm:ss} — run key and update token sealed with PBKDF2-SHA256 ({_vaultIterations:N0} rounds) + AES-256-GCM. The passphrase is not stored."
-            : $"Saved · {DateTime.Now:HH:mm:ss} — run key sealed with PBKDF2-SHA256 ({_vaultIterations:N0} rounds) + AES-256-GCM, and no update token is stored. The passphrase is not stored.";
+            ? $"Saved · {DateTime.Now:HH:mm:ss} — the run key and the update token are sealed in the vault."
+            : $"Saved · {DateTime.Now:HH:mm:ss} — the run key is sealed in the vault, and no update token is stored.";
+        VaultStateText.Text = $"Saved · {DateTime.Now:HH:mm:ss}";
+        VaultStateText.Foreground = Green;
 
         return hasToken
             ? lead + "; the run key and the update token are saved encrypted in the vault."
@@ -251,10 +311,114 @@ public partial class MainWindow : Window
 
     // ---------- status ----------
 
-    private void SetConn(IBrush brush, string text)
+    /// <summary>
+    /// The footer is a status line, not a permanent panel: it says what just happened and then
+    /// leaves. Anything that must stay visible lives on the screen it belongs to.
+    /// </summary>
+    private void SetStatus(string text)
     {
-        ConnDot.Fill = brush;
-        ConnText.Text = text;
+        FooterText.Text = text;
+        _statusTimer?.Stop();
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _statusTimer.Tick += (_, _) =>
+        {
+            _statusTimer?.Stop();
+            FooterText.Text = "";
+        };
+        _statusTimer.Start();
+    }
+
+    /// <summary>
+    /// Writes a desktop entry that points at the folder this copy runs from, so the menu and the
+    /// panel launcher always open the newest copy. No root, no user commands.
+    /// </summary>
+    private void EnsureLauncher()
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".local", "share", "applications");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "bridgekit.desktop");
+            var exe = Path.Combine(AppContext.BaseDirectory.TrimEnd('/'), "BridgeKit");
+            var body = string.Join("\n", new[]
+            {
+                "[Desktop Entry]",
+                "Type=Application",
+                "Name=Bridge Kit",
+                "Comment=Runs tasks from the worker on this machine",
+                $"Exec={exe}",
+                "Terminal=false",
+                "Categories=Utility;",
+                "StartupWMClass=BridgeKit",
+                "",
+            });
+            if (File.Exists(file) && File.ReadAllText(file) == body) return;
+            File.WriteAllText(file, body);
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            AppendLog($"launcher points at {exe}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("launcher not written: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// One line that answers "where is my key kept" without a terminal: the keyring, or the
+    /// passphrase only, with the reason the keyring was not used.
+    /// </summary>
+    private async Task UpdateStorageLineAsync()
+    {
+        if (!_settings.RememberOnThisComputer)
+        {
+            StorageText.Foreground = Hint;
+            StorageText.Text = "Storage: passphrase only — the keyring is turned off";
+            return;
+        }
+
+        StorageText.Foreground = Hint;
+        StorageText.Text = "Storage: checking the system keyring…";
+
+        string? key = null;
+        try
+        {
+            var probe = Task.Run(Keyring.TryGetKey);
+            if (await Task.WhenAny(probe, Task.Delay(TimeSpan.FromSeconds(4))) == probe)
+                key = await probe;
+        }
+        catch
+        {
+            key = null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            StorageText.Foreground = Green;
+            StorageText.Text = "Storage: system keyring — this computer opens the sign-in without asking";
+            AppendLog("storage: the vault key is in the system keyring");
+            return;
+        }
+
+        StorageText.Foreground = Amber;
+        StorageText.Text = "Storage: passphrase only — " + Keyring.Status;
+        AppendLog("storage: keyring not used — " + Keyring.Status);
+    }
+
+    private void BeginLogBlock(string title)
+    {
+        _activeBlock = new LogBlock { Title = title };
+        _blocks.Add(_activeBlock);
+        while (_blocks.Count > 40) _blocks.RemoveAt(0);
+    }
+
+    private void CollapseActiveBlock(string summary)
+    {
+        if (_activeBlock is null) return;
+        _activeBlock.Summary = summary;
+        _activeBlock.Collapsed = true;
+        _activeBlock = null;
     }
 
     private void AppendLog(string line)
@@ -265,32 +429,79 @@ public partial class MainWindow : Window
             return;
         }
 
-        _log.AppendLine(line);
-        if (_log.Length > 120_000) _log.Remove(0, _log.Length - 120_000);
-        LogBox.Text = _log.ToString();
+        if (_activeBlock is null) BeginLogBlock("");
+        _activeBlock!.Lines.AppendLine(line);
+        RenderLog();
+    }
+
+    private void RenderLog()
+    {
+        var sb = new StringBuilder();
+        foreach (var block in _blocks)
+        {
+            if (block.Collapsed)
+            {
+                sb.AppendLine(block.Summary);
+                continue;
+            }
+
+            if (block.Title.Length > 0) sb.AppendLine(block.Title);
+            sb.Append(block.Lines);
+        }
+
+        var text = sb.ToString();
+        LogText.Text = text;
+        LogEmptyText.IsVisible = text.Trim().Length == 0;
+        ScrollLogToEnd();
+    }
+
+    /// <summary>A short ease-out scroll, so a line arriving does not jump the view.</summary>
+    private void ScrollLogToEnd()
+    {
+        var target = Math.Max(0, LogScroll.Extent.Height - LogScroll.Viewport.Height);
+        var start = LogScroll.Offset.Y;
+        if (Math.Abs(target - start) < 1) return;
+
+        _scrollTimer?.Stop();
+        var steps = 9;
+        var step = 0;
+        _scrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(17) };
+        _scrollTimer.Tick += (_, _) =>
+        {
+            step++;
+            var t = Math.Min(1.0, step / (double)steps);
+            var eased = 1 - Math.Pow(1 - t, 3);
+            var y = start + (target - start) * eased;
+            LogScroll.Offset = new Vector(LogScroll.Offset.X, y);
+            if (step >= steps) _scrollTimer?.Stop();
+        };
+        _scrollTimer.Start();
     }
 
     private async void Test_Click(object? sender, RoutedEventArgs e)
     {
         ReadFieldsIntoSettings();
-        SetConn(Grey, "checking…");
+        TestResultText.Foreground = Hint;
+        TestResultText.Text = "checking…";
         try
         {
             using var client = BuildClient();
             await client.PingAsync();
-            SetConn(Green, "connected · key accepted");
-            FooterText.Text = $"The worker accepted the run key at {DateTime.Now:HH:mm:ss}. Nothing was claimed by this check.";
-            FooterText.Text = "Connection OK.";
+            TestResultText.Foreground = Green;
+            TestResultText.Text = "the key was accepted";
+            SetStatus($"The worker accepted the run key at {DateTime.Now:HH:mm:ss}. Nothing was claimed by this check.");
         }
         catch (BridgeAuthException)
         {
-            SetConn(Red, "key rejected (403)");
-            FooterText.Text = "The worker answered 403. The run key does not match OC_RUN_KEY on the worker.";
+            TestResultText.Foreground = Red;
+            TestResultText.Text = "the key was rejected (403)";
+            SetStatus("The worker answered 403. The run key does not match OC_RUN_KEY on the worker.");
         }
         catch (Exception ex)
         {
-            SetConn(Red, "worker unreachable");
-            FooterText.Text = ex.Message;
+            TestResultText.Foreground = Red;
+            TestResultText.Text = "the worker could not be reached";
+            SetStatus(ex.Message);
         }
     }
 
@@ -306,13 +517,25 @@ public partial class MainWindow : Window
     {
         var runner = new SandboxRunner(_settings);
         _checks.Clear();
+        var failing = new List<string>();
         foreach (var check in runner.RunChecks())
         {
             var brush = check.State == "ready" ? Green
                 : check.State == "off" ? Grey
                 : check.Required ? Red : Amber;
+            if (check.Required && check.State != "ready") failing.Add(check.Name);
             _checks.Add(new CheckRow { Name = check.Name, Detail = check.Detail, Brush = brush });
         }
+
+        _runnerBlocked = failing.Count > 0;
+        ChecksBlockedText.IsVisible = _runnerBlocked;
+        ChecksBlockedText.Text = _runnerBlocked
+            ? (failing.Count == 1 && failing[0] == "Runner"
+                ? "Running is blocked until the runner is installed."
+                : "Running is blocked until these checks pass: " + string.Join(", ", failing) + ".")
+            : "";
+        RunTabDot.IsVisible = _runnerBlocked;
+        RunTabDot.Fill = Red;
     }
 
     // ---------- polling ----------
@@ -327,20 +550,21 @@ public partial class MainWindow : Window
     {
         if (_locked)
         {
-            FooterText.Text = "Unlock first: the saved sign-in is closed.";
+            SetStatus("Unlock first: the saved sign-in is closed.");
             return;
         }
 
         ReadFieldsIntoSettings();
         if (string.IsNullOrWhiteSpace(_settings.RunKey))
         {
-            FooterText.Text = "Paste the run key on the Status screen first.";
+            SetStatus("Paste the run key on the Status screen first.");
             return;
         }
 
         _polling = true;
         StartStopButton.Content = "Stop polling";
         _pollCts = new CancellationTokenSource();
+        BeginLogBlock("");
         AppendLog($"polling {BridgeClient.Normalize(_settings.BaseUrl)} every {_settings.PollSeconds}s");
         SetRunState("waiting for work", Amber);
 
@@ -352,7 +576,7 @@ public partial class MainWindow : Window
         {
             _polling = false;
             StartStopButton.Content = "Start polling";
-            SetRunState("idle", Grey);
+            if (_runState is "waiting for work") SetRunState("idle", Grey);
         }
     }
 
@@ -373,15 +597,11 @@ public partial class MainWindow : Window
 
                 if (claim.Paused)
                 {
-                    SetConn(Amber, "connected · paused at the worker");
                     SetRunState("paused by the worker", Amber);
                 }
-                else
-                {
-                    SetConn(Green, "connected");
-                }
 
-                FooterText.Text = $"Last claim {DateTime.Now:HH:mm:ss} · worker paused: {(claim.Paused ? "yes" : "no")}";
+                LastCheckText.Text = $"Last check {DateTime.Now:HH:mm:ss}";
+                if (claim.Paused) LastCheckText.Text += " · the worker is paused";
 
                 if (claim.Job is not null)
                 {
@@ -394,8 +614,8 @@ public partial class MainWindow : Window
             }
             catch (BridgeAuthException)
             {
-                SetConn(Red, "key rejected (403)");
-                FooterText.Text = "The worker rejected the run key, so polling stopped. Check OC_RUN_KEY on the worker.";
+                LastCheckText.Text = $"Last check {DateTime.Now:HH:mm:ss} · the worker rejected the run key";
+                SetStatus("The worker rejected the run key, so polling stopped. Check OC_RUN_KEY on the worker.");
                 AppendLog("claim refused: 403 (key mismatch)");
                 StopPolling();
                 return;
@@ -406,7 +626,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SetConn(Red, "worker unreachable");
+                LastCheckText.Text = $"Last check {DateTime.Now:HH:mm:ss} · the worker could not be reached";
                 AppendLog("claim failed: " + ex.Message);
             }
 
@@ -421,8 +641,15 @@ public partial class MainWindow : Window
         }
     }
 
+    private static string ShortId(string id) => id.Length <= 6 ? id : "…" + id[^4..];
+
     private async Task RunJobAsync(BridgeClient client, BridgeJob job, CancellationToken ct)
     {
+        // One block per task: the previous task's block becomes a single line before this one
+        // starts, so a failure can never sit next to the success that ran before it.
+        if (_activeBlock is not null) CollapseActiveBlock(_lastSummary ?? "previous task");
+        BeginLogBlock($"--- claimed {job.Id} (attempt {job.Attempt + 1}) ---");
+
         _current = job;
         _runStarted = DateTime.UtcNow;
         _store.Start(job);
@@ -430,9 +657,13 @@ public partial class MainWindow : Window
 
         JobIdText.Text = job.Id;
         JobPromptText.Text = job.Prompt;
-        DropButton.IsEnabled = true;
+        DropButton.IsVisible = true;
+        ElapsedBar.Maximum = Math.Max(1, _settings.MaxRunSeconds);
+        ElapsedBar.Value = 0;
+        ElapsedBar.IsVisible = true;
+        ElapsedText.Text = "0s";
         SetRunState("running", Green);
-        AppendLog($"--- claimed {job.Id} (attempt {job.Attempt + 1}) ---");
+        UpdateLocalRunState();
 
         var runner = new SandboxRunner(_settings);
         _runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -473,15 +704,18 @@ public partial class MainWindow : Window
 
         if (!published)
         {
-            FooterText.Text = "The result could not be published after three tries. The worker will put the task back in the queue at 400s.";
+            SetStatus("The result could not be published after three tries. The worker will put the task back in the queue at 400s.");
         }
 
+        _lastSummary = $"oc-{ShortId(job.Id)} · {outcome.State} in {seconds}s";
         _current = null;
         _runCts?.Dispose();
         _runCts = null;
-        DropButton.IsEnabled = false;
+        DropButton.IsVisible = false;
+        ElapsedBar.IsVisible = false;
         SetRunState(outcome.Success ? "idle" : "last task failed", outcome.Success ? Grey : Red);
         ElapsedText.Text = "";
+        UpdateLocalRunState();
     }
 
     private async void Drop_Click(object? sender, RoutedEventArgs e)
@@ -495,7 +729,7 @@ public partial class MainWindow : Window
             using var client = BuildClient();
             await client.DropAsync(job.Id);
             AppendLog($"dropped {job.Id} at the worker");
-            FooterText.Text = $"Task {job.Id} was dropped.";
+            SetStatus($"Task {job.Id} was dropped.");
         }
         catch (Exception ex)
         {
@@ -505,11 +739,38 @@ public partial class MainWindow : Window
 
     private void SetRunState(string text, IBrush brush)
     {
-        RunStateText.Text = text;
+        _runState = text;
+        _runBrush = brush;
         RunDot.Fill = brush;
+        FadeRunChip(text);
+        UpdateHeadline();
+    }
 
-        HeadlineDot.Fill = brush;
-        HeadlineText.Text = text switch
+    /// <summary>150ms cross-fade on the state chip only. Nothing else in the app animates.</summary>
+    private void FadeRunChip(string text)
+    {
+        RunChip.Opacity = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            RunStateText.Text = text;
+            RunChip.Opacity = 1;
+        };
+        timer.Start();
+    }
+
+    private void UpdateHeadline()
+    {
+        if (!IsSetUp)
+        {
+            HeadlineDot.Fill = Grey;
+            HeadlineText.Text = "Not set up yet, paste the run key";
+            return;
+        }
+
+        HeadlineDot.Fill = _runBrush;
+        HeadlineText.Text = _runState switch
         {
             "running" => "Running a task. The log below is live.",
             "waiting for work" => "Polling the worker. Ready and idle. Nothing is running.",
@@ -525,13 +786,24 @@ public partial class MainWindow : Window
         KeyBox.PasswordChar = ShowKeyBox.IsChecked == true ? '\0' : '\u25CF';
     }
 
-    private void RefreshLog_Click(object? sender, RoutedEventArgs e) => RefreshTailLog();
+    private void RefreshLog_Click(object? sender, RoutedEventArgs e) => RenderLog();
 
-    private void RefreshTailLog()
+    private void OwnPrompt_Changed(object? sender, TextChangedEventArgs e) => UpdateLocalRunState();
+
+    /// <summary>
+    /// A local run and a worker task both drive the same runner, so the local button is only live
+    /// when nothing is running, and it says why when it is not.
+    /// </summary>
+    private void UpdateLocalRunState()
     {
-        var lines = _log.ToString().Replace("\r\n", "\n").Split('\n');
-        var tail = lines.Length <= 500 ? lines : lines[^500..];
-        TailLogBox.Text = string.Join(Environment.NewLine, tail);
+        var hasPrompt = (OwnPromptBox.Text ?? "").Trim().Length > 0;
+        var busy = _current is not null;
+        RunOwnButton.IsEnabled = hasPrompt && !busy;
+        LocalRunHint.IsVisible = true;
+        LocalRunHint.Foreground = busy ? Amber : Hint;
+        LocalRunHint.Text = busy
+            ? "A task from the worker is running. Wait for it to finish, or drop it."
+            : hasPrompt ? "" : "Type a prompt first";
     }
 
     private void CheckFolder_Click(object? sender, RoutedEventArgs e)
@@ -562,10 +834,16 @@ public partial class MainWindow : Window
 
     private async void RunOwnPrompt_Click(object? sender, RoutedEventArgs e)
     {
+        if (_current is not null)
+        {
+            UpdateLocalRunState();
+            return;
+        }
+
         var prompt = (OwnPromptBox.Text ?? "").Trim();
         if (prompt.Length == 0)
         {
-            OwnResultBox.Text = "Type a prompt first.";
+            UpdateLocalRunState();
             return;
         }
 
@@ -576,25 +854,53 @@ public partial class MainWindow : Window
             return;
         }
 
-        OwnResultBox.Text = "Running…";
-        AppendLog("--- own prompt ---");
+        if (_activeBlock is not null) CollapseActiveBlock(_lastSummary ?? "previous run");
+        BeginLogBlock("--- local run on this machine ---");
 
         var runner = new SandboxRunner(_settings);
         var outcome = await runner.RunAsync(prompt, AppendLog, CancellationToken.None,
             workDirOverride: folder.Length > 0 ? folder : null, readOnly: folder.Length > 0);
 
-        OwnResultBox.Text = outcome.Output;
-        RefreshTailLog();
+        _lastSummary = $"local run · {outcome.State}";
     }
 
     // ---------- tasks ----------
 
-    private void RefreshTasks_Click(object? sender, RoutedEventArgs e) => RefreshJobs();
+    private void RefreshTasks_Click(object? sender, RoutedEventArgs e)
+    {
+        ClearConfirm.IsVisible = false;
+        RefreshJobs();
+    }
 
     private void ClearTasks_Click(object? sender, RoutedEventArgs e)
     {
+        var count = _store.Items.Count;
+        if (count == 0) return;
+        ClearConfirmText.Text = $"Clear {count} task{(count == 1 ? "" : "s")}? This can't be undone.";
+        ClearConfirm.IsVisible = true;
+    }
+
+    private void ClearCancel_Click(object? sender, RoutedEventArgs e) => ClearConfirm.IsVisible = false;
+
+    private void ClearYes_Click(object? sender, RoutedEventArgs e)
+    {
         _store.Clear();
+        ClearConfirm.IsVisible = false;
         RefreshJobs();
+        SetStatus("Task history cleared.");
+    }
+
+    private static string RelativeWhen(JobRecord job)
+    {
+        var stamp = job.FinishedAt ?? job.StartedAt ?? job.QueuedAt;
+        if (string.IsNullOrWhiteSpace(stamp) || !DateTime.TryParse(stamp, out var at)) return "—";
+        var local = at.ToLocalTime();
+        var ago = DateTime.Now - local;
+        if (ago.TotalMinutes < 1) return "just now";
+        if (ago.TotalMinutes < 60) return $"{(int)ago.TotalMinutes} min ago";
+        if (local.Date == DateTime.Today) return $"today {local:HH:mm}";
+        if (local.Date == DateTime.Today.AddDays(-1)) return $"yesterday {local:HH:mm}";
+        return local.ToString("dd MMM HH:mm");
     }
 
     private void RefreshJobs()
@@ -610,15 +916,12 @@ public partial class MainWindow : Window
                 _ => Grey,
             };
 
-            var when = DateTime.TryParse(job.StartedAt, out var started)
-                ? started.ToLocalTime().ToString("dd MMM HH:mm")
-                : "—";
-
             _jobs.Add(new JobRow
             {
-                Id = job.Id,
+                Id = ShortId(job.Id),
                 State = job.State,
-                Duration = job.DurationSeconds > 0 ? $"{job.DurationSeconds}s" : when,
+                When = RelativeWhen(job),
+                Duration = job.DurationSeconds > 0 ? $"{job.DurationSeconds}s" : "—",
                 Prompt = job.Prompt.Replace('\n', ' '),
                 Brush = brush,
             });
@@ -632,7 +935,12 @@ public partial class MainWindow : Window
             else if (job.State == "failed") failed++;
         }
 
-        TasksSummary.Text = $"{_store.Items.Count} tasks on this machine · {done} done · {failed} failed";
+        var count = _store.Items.Count;
+        TasksSummary.Text = count == 0
+            ? ""
+            : $"{count} tasks on this machine · {done} done · {failed} failed";
+        TasksEmpty.IsVisible = count == 0;
+        ClearButton.IsEnabled = count > 0;
     }
 
     // ---------- updates ----------
@@ -648,9 +956,10 @@ public partial class MainWindow : Window
         }
 
         if (button is not null) button.IsEnabled = false;
+        UpdateDetailText.IsVisible = false;
         UpdateMessageText.Foreground = Hint;
         UpdateMessageText.Text = "Checking the update channel…";
-        FooterText.Text = "Checking GitHub releases…";
+        SetStatus("Checking GitHub for a newer release…");
         try
         {
             using var service = new UpdateService();
@@ -658,16 +967,18 @@ public partial class MainWindow : Window
             if (info is null)
             {
                 UpdateMessageText.Foreground = Red;
-                UpdateMessageText.Text = $"No release found for {_settings.UpdateRepo}.";
-                FooterText.Text = "Update check: no release found. The status and path are in the Update card.";
+                UpdateMessageText.Text = "Couldn't check for updates. This repo is private, so GitHub needs a token, add one below.";
+                SetStatus("Update check failed, add a token below.");
                 return;
             }
 
             if (!UpdateService.IsNewer(info.Version, UpdateService.CurrentVersion))
             {
                 UpdateMessageText.Foreground = Hint;
-                UpdateMessageText.Text = $"This is the newest version on the update channel (latest release {info.Tag}).";
-                FooterText.Text = "Update check finished: you are on the newest version.";
+                UpdateMessageText.Text = UpdateService.IsNewer(UpdateService.CurrentVersion, info.Version)
+                    ? $"You're running a build newer than the latest release ({info.Tag})."
+                    : $"You're on the newest version ({info.Tag}).";
+                SetStatus("Update check finished: nothing newer to install.");
                 return;
             }
 
@@ -675,19 +986,23 @@ public partial class MainWindow : Window
             if (button is not null) button.Content = $"Install v{info.Version}";
             UpdateMessageText.Foreground = Hint;
             UpdateMessageText.Text = $"v{info.Version} is on the update channel. Press the button again to download, verify and install it.";
-            FooterText.Text = $"Update check finished: v{info.Version} is available.";
+            SetStatus($"Update check finished: v{info.Version} is available.");
         }
         catch (UpdateCheckException ex)
         {
             UpdateMessageText.Foreground = Red;
-            UpdateMessageText.Text = ex.Message;
-            FooterText.Text = "Update check failed. The HTTP status and path are in the Update card.";
+            UpdateMessageText.Text = ex.StatusCode == 404
+                ? "Couldn't check for updates. This repo is private, so GitHub needs a token, add one below."
+                : "Couldn't check for updates. " + ex.Message;
+            UpdateDetailText.IsVisible = true;
+            UpdateDetailText.Text = $"Details: {ex.Message}";
+            SetStatus(ex.StatusCode == 404 ? "Update check failed, add a token below." : "Update check failed.");
         }
         catch (Exception ex)
         {
             UpdateMessageText.Foreground = Red;
-            UpdateMessageText.Text = "Update check failed: " + ex.Message;
-            FooterText.Text = "Update check failed.";
+            UpdateMessageText.Text = "Couldn't check for updates: " + ex.Message;
+            SetStatus("Update check failed.");
         }
         finally
         {
@@ -724,6 +1039,8 @@ public partial class MainWindow : Window
         if (!SecretVault.Exists)
         {
             UnlockUi();
+            VaultStateText.Text = "Not saved yet";
+            VaultStateText.Foreground = Hint;
             VaultStatus.Text = "No saved sign-in yet. Save one to keep the run key encrypted.";
             return;
         }
@@ -812,9 +1129,15 @@ public partial class MainWindow : Window
         UnlockUi();
         VaultStatus.Foreground = Green;
         VaultStatus.Text = "Saved sign-in open. The file on disk stays encrypted.";
+        VaultStateText.Text = $"Saved · {DateTime.Now:HH:mm:ss}";
+        VaultStateText.Foreground = Green;
         ShowSaved(DateTime.Now);
-        FooterText.Text = footer;
+        SetStatus(footer);
         SetRunState("idle", Grey);
+        // The run key only exists in memory while the vault is open, so the Preparation checks
+        // read "missing" until this point. Re-run them now that it is loaded.
+        RunChecks();
+        UpdateSavedIndicators();
 
         if (_settings.AutoStart) _ = StartPollingAsync();
     }
@@ -837,6 +1160,8 @@ public partial class MainWindow : Window
 
     private void LockUi()
     {
+        VaultStateText.Text = "Locked";
+        VaultStateText.Foreground = Amber;
         _locked = true;
         _vaultKey = null;
         StopPolling();
@@ -900,8 +1225,10 @@ public partial class MainWindow : Window
         SetKeyFieldSilently("");
         UnlockUi();
         SetRunState("idle", Grey);
+        VaultStateText.Text = "Not saved yet";
+        VaultStateText.Foreground = Hint;
         VaultStatus.Text = "Saved sign-in deleted. Paste the run key and save it again with a new passphrase.";
-        FooterText.Text = "Sign in again: the old saved sign-in is gone.";
+        SetStatus("Sign in again: the old saved sign-in is gone.");
     }
 
     private void LockNow_Click(object? sender, RoutedEventArgs e)
@@ -954,7 +1281,7 @@ public partial class MainWindow : Window
         ConfirmPassBox.Text = "";
         SettingsStore.Save(_settings);
 
-        FooterText.Text = PersistSecrets(fromSignIn: true);
+        SetStatus(PersistSecrets(fromSignIn: true));
         ShowSaved(DateTime.Now);
 
         if (_settings.RememberOnThisComputer && _vaultKey is not null)
