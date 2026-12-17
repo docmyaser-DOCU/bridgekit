@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
+using System.Reflection;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -31,7 +32,16 @@ public sealed record UpdateInfo(
 /// </summary>
 public sealed class UpdateService : IDisposable
 {
-    public const string CurrentVersion = "0.4.0";
+    /// <summary>The version this binary was built as (build.sh passes -p:Version).</summary>
+    public static string CurrentVersion
+    {
+        get
+        {
+            var info = typeof(UpdateService).Assembly
+                .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            return string.IsNullOrWhiteSpace(info) ? "0.0.0" : info.Split('+')[0];
+        }
+    }
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
@@ -132,6 +142,8 @@ public sealed class UpdateService : IDisposable
         using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) })
         {
             var first = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+            // GitHub's API answers 403 to a request with no User-Agent; the check sets one, so must this.
+            first.Headers.TryAddWithoutValidation("user-agent", "BridgeKit/0.4.0");
             if (hasToken)
             {
                 first.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());

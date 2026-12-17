@@ -119,8 +119,29 @@ public partial class MainWindow : Window
     private void Field_Changed(object? sender, TextChangedEventArgs e)
     {
         if (_loadingFields) return;
+
+        // A control can raise TextChanged once it is realized, with the value unchanged, so
+        // compare against what is stored instead of trusting the event.
+        if (FieldsMatchSaved())
+        {
+            SaveStateText.Text = "Saved";
+            SaveStateText.Foreground = Green;
+            PrepSaveStateText.Text = "Saved";
+            PrepSaveStateText.Foreground = Green;
+            return;
+        }
+
         MarkDirty();
     }
+
+    private bool FieldsMatchSaved() =>
+        BridgeClient.Normalize(BaseUrlBox.Text ?? "") == _settings.BaseUrl &&
+        (KeyBox.Text ?? "").Trim() == _settings.RunKey &&
+        ParseInt(PollBox.Text, _settings.PollSeconds, 3, 3600) == _settings.PollSeconds &&
+        (RunnerBox.Text ?? "").Trim() == _settings.OpenCodeCommand &&
+        (ArgsBox.Text ?? "").Trim() == _settings.OpenCodeArgs &&
+        (WorkDirBox.Text ?? "").Trim() == _settings.WorkspaceDir &&
+        ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400) == _settings.MaxRunSeconds;
 
     private void MarkDirty()
     {
