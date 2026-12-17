@@ -46,6 +46,12 @@ public sealed class AppSettings
     [JsonIgnore]
     public string UpdateToken { get; set; } = "";
 
+    /// <summary>
+    /// Keep the vault key in the system keyring so the app opens without asking. The vault file
+    /// itself stays encrypted; only the key is handed to libsecret/gnome-keyring.
+    /// </summary>
+    public bool RememberOnThisComputer { get; set; } = true;
+
     [JsonIgnore]
     public string EffectiveWorkspaceDir =>
         string.IsNullOrWhiteSpace(WorkspaceDir)

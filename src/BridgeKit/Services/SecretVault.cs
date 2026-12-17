@@ -83,6 +83,28 @@ public static class SecretVault
 
     public static (byte[] Key, byte[] Salt, int Iterations, Payload Payload)? Unlock(string passphrase)
     {
+        var parts = ReadEnvelope();
+        if (parts is null) return null;
+
+        var (salt, iterations, nonce, cipher, tag) = parts.Value;
+        var (key, _, _) = Derive(passphrase, salt, iterations);
+        return Open(key, salt, iterations, nonce, cipher, tag);
+    }
+
+    /// <summary>Opens the vault with the key itself, for the copy the system keyring holds.</summary>
+    public static (byte[] Key, byte[] Salt, int Iterations, Payload Payload)? UnlockWithKey(byte[] key)
+    {
+        if (key is null || key.Length != KeySize) return null;
+
+        var parts = ReadEnvelope();
+        if (parts is null) return null;
+
+        var (salt, iterations, nonce, cipher, tag) = parts.Value;
+        return Open(key, salt, iterations, nonce, cipher, tag);
+    }
+
+    private static (byte[] Salt, int Iterations, byte[] Nonce, byte[] Cipher, byte[] Tag)? ReadEnvelope()
+    {
         try
         {
             if (!File.Exists(FilePath)) return null;
@@ -101,8 +123,19 @@ public static class SecretVault
             Buffer.BlockCopy(combined, cipher.Length, tag, 0, TagSize);
 
             var iterations = envelope.iter > 0 ? envelope.iter : DefaultIterations;
-            var (key, _, _) = Derive(passphrase, salt, iterations);
+            return (salt, iterations, nonce, cipher, tag);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
+    private static (byte[] Key, byte[] Salt, int Iterations, Payload Payload)? Open(
+        byte[] key, byte[] salt, int iterations, byte[] nonce, byte[] cipher, byte[] tag)
+    {
+        try
+        {
             var plain = new byte[cipher.Length];
             using (var aes = new AesGcm(key, TagSize))
             {
@@ -116,7 +149,7 @@ public static class SecretVault
         }
         catch (CryptographicException)
         {
-            // Wrong passphrase: the authentication tag did not verify.
+            // Wrong passphrase or wrong key: the authentication tag did not verify.
             return null;
         }
         catch

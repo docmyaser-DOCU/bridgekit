@@ -136,6 +136,8 @@
                     <Button x:Name="SaveSignInButton" Classes="primary" Content="Save sign-in (encrypted)" Click="SaveSignIn_Click" />
                     <Button Content="Lock now" Click="LockNow_Click" />
                   </StackPanel>
+                  <CheckBox x:Name="KeyringBox" Content="Open without asking on this computer (system keyring)"
+                            Margin="0,12,0,0" Click="KeyringBox_Changed" />
                   <TextBlock x:Name="VaultStatus" Classes="hint" Margin="0,10,0,0" Text="No saved sign-in yet." />
                 </StackPanel>
               </Border>
