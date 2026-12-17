@@ -151,6 +151,8 @@
                     <TextBlock Grid.Row="1" Grid.Column="1" x:Name="UpdatePathText" Text=""
                                Foreground="#8B98A9" TextWrapping="Wrap" Margin="0,2" />
                   </Grid>
+                  <TextBlock Classes="label" Text="UPDATE TOKEN (ONLY NEEDED WHILE THE REPO IS PRIVATE)" />
+                  <TextBox x:Name="UpdateTokenBox" PasswordChar="●" Watermark="read-only token for this repo" />
                   <Button Content="Check for updates" Click="Update_Click" Margin="0,14,0,0" HorizontalAlignment="Left" />
                 </StackPanel>
               </Border>

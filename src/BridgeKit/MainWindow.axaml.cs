@@ -109,6 +109,7 @@ public partial class MainWindow : Window
         MaxRunBox.Text = _settings.MaxRunSeconds.ToString(CultureInfo.InvariantCulture);
         SandboxBox.IsChecked = _settings.UseSandbox;
         AutoStartBox.IsChecked = _settings.AutoStart;
+        UpdateTokenBox.Text = _settings.UpdateToken;
     }
 
     private void Save_Click(object? sender, RoutedEventArgs e)
@@ -130,6 +131,7 @@ public partial class MainWindow : Window
         _settings.MaxRunSeconds = ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400);
         _settings.UseSandbox = SandboxBox.IsChecked == true;
         _settings.AutoStart = AutoStartBox.IsChecked == true;
+        _settings.UpdateToken = (UpdateTokenBox.Text ?? "").Trim();
     }
 
     private static int ParseInt(string? text, int fallback, int min, int max)
