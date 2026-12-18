@@ -61,7 +61,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _statusTimer;
     private DispatcherTimer? _scrollTimer;
     private bool _runnerBlocked;
-    private string _runState = "idle";
+    private string _runState = "ready, not polling";
     private IBrush _runBrush = Grey;
 
     private AppSettings _settings;
@@ -196,10 +196,8 @@ public partial class MainWindow : Window
         {
             SaveStateText.Text = "Not saved";
             SaveStateText.Foreground = Hint;
-            PrepSaveStateText.Text = "Not saved";
-            PrepSaveStateText.Foreground = Hint;
             SetSaveVisual(true);
-            SetPrepSaveVisual(false);
+            SetPrimary(RunChecksButton, false);
             UpdateHeadline();
             return;
         }
@@ -211,25 +209,14 @@ public partial class MainWindow : Window
             SaveStateText.Text = stamp;
             SaveStateText.Foreground = Green;
             SetSaveVisual(true);
+            SetPrimary(RunChecksButton, true);
         }
         else
         {
             SaveStateText.Text = "Unsaved changes";
             SaveStateText.Foreground = Amber;
             SetSaveVisual(false);
-        }
-
-        if (PrepFieldsMatchSaved())
-        {
-            PrepSaveStateText.Text = stamp;
-            PrepSaveStateText.Foreground = Green;
-            SetPrepSaveVisual(true);
-        }
-        else
-        {
-            PrepSaveStateText.Text = "Unsaved changes";
-            PrepSaveStateText.Foreground = Amber;
-            SetPrepSaveVisual(false);
+            SetPrimary(RunChecksButton, false);
         }
 
         UpdateHeadline();
@@ -241,20 +228,7 @@ public partial class MainWindow : Window
     /// so a filled button never sits there looking pending. Save sign-in is never primary: one
     /// filled button per screen, and on Status that is Save.
     /// </summary>
-    private void SetSaveVisual(bool saved)
-    {
-        SetPrimary(SaveButton, !saved);
-    }
-
-    /// <summary>
-    /// Preparation has two buttons that both want to be the filled one, so they take turns: Save is
-    /// filled while there is something to save, and Run checks is filled the rest of the time.
-    /// </summary>
-    private void SetPrepSaveVisual(bool saved)
-    {
-        SetPrimary(PrepSaveButton, !saved);
-        SetPrimary(RunChecksButton, saved);
-    }
+    private void SetSaveVisual(bool saved) => SetPrimary(SaveButton, !saved);
 
     private static void SetPrimary(Button? button, bool primary)
     {
@@ -313,6 +287,7 @@ public partial class MainWindow : Window
             : $"Saved · {DateTime.Now:HH:mm:ss} — the run key is sealed in the vault, and no update token is stored.";
         VaultStateText.Text = $"Saved · {DateTime.Now:HH:mm:ss}";
         VaultStateText.Foreground = Green;
+        UpdatePassphraseCard(true);
 
         return hasToken
             ? lead + "; the run key and the update token are saved encrypted in the vault."
@@ -575,8 +550,7 @@ public partial class MainWindow : Window
                 ? "Running is blocked until the runner is installed."
                 : "Running is blocked until these checks pass: " + string.Join(", ", failing) + ".")
             : "";
-        RunTabDot.IsVisible = _runnerBlocked;
-        RunTabDot.Fill = Red;
+        UpdateStartStopVisual();
     }
 
     // ---------- polling ----------
@@ -598,12 +572,13 @@ public partial class MainWindow : Window
         ReadFieldsIntoSettings();
         if (string.IsNullOrWhiteSpace(_settings.RunKey))
         {
-            SetStatus("Paste the run key on the Status screen first.");
+            SetStatus("Paste the run key on the Preparation screen first.");
             return;
         }
 
         _polling = true;
         StartStopButton.Content = "Stop polling";
+        UpdateStartStopVisual();
         _pollCts = new CancellationTokenSource();
         BeginLogBlock("");
         AppendLog($"polling {BridgeClient.Normalize(_settings.BaseUrl)} every {_settings.PollSeconds}s");
@@ -617,7 +592,8 @@ public partial class MainWindow : Window
         {
             _polling = false;
             StartStopButton.Content = "Start polling";
-            if (_runState is "waiting for work") SetRunState("idle", Grey);
+            UpdateStartStopVisual();
+            if (_runState is "waiting for work") SetRunState("ready, not polling", Grey);
         }
     }
 
@@ -755,7 +731,8 @@ public partial class MainWindow : Window
         _runCts = null;
         DropButton.IsVisible = false;
         ElapsedBar.IsVisible = false;
-        SetRunState(outcome.Success ? "idle" : "last task failed", outcome.Success ? Grey : Red);
+        SetRunState(outcome.Success ? (_polling ? "waiting for work" : "ready, not polling") : "last task failed",
+                    outcome.Success ? Grey : Red);
         JobStateText.Text = published
             ? $"{outcome.State} in {seconds}s · result sent to the worker"
             : $"{outcome.State} in {seconds}s · the result did not reach the worker";
@@ -795,36 +772,58 @@ public partial class MainWindow : Window
     /// <summary>150ms cross-fade on the state chip only. Nothing else in the app animates.</summary>
     private void FadeRunChip(string text)
     {
-        RunChip.Opacity = 0;
+        RunStrip.Opacity = 0;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
             RunStateText.Text = text;
-            RunChip.Opacity = 1;
+            RunStrip.Opacity = 1;
         };
         timer.Start();
     }
 
+    /// <summary>
+    /// The strip is the only place that answers "what is this machine doing". It never says ready
+    /// when nothing is set up, and it points at Preparation instead.
+    /// </summary>
     private void UpdateHeadline()
     {
         if (!IsSetUp)
         {
-            HeadlineDot.Fill = Grey;
-            HeadlineText.Text = "Not set up yet, paste the run key";
+            RunDot.Fill = Grey;
+            RunStateText.Text = "not set up";
+            SetUpButton.IsVisible = true;
+            UpdateStartStopVisual();
             return;
         }
 
-        HeadlineDot.Fill = _runBrush;
-        HeadlineText.Text = _runState switch
+        SetUpButton.IsVisible = false;
+        if (RunStateText.Text == "not set up")
         {
-            "running" => "Running a task. The log below is live.",
-            "waiting for work" => "Polling the worker. Ready and idle. Nothing is running.",
-            "paused by the worker" => "The worker is paused, so nothing is claimed.",
-            "locked" => "Locked. Unlock to use the saved sign-in.",
-            "last task failed" => "Last task failed. See the log for the reason.",
-            _ => "Ready and idle. Nothing is running.",
-        };
+            RunDot.Fill = Grey;
+            RunStateText.Text = "ready, not polling";
+        }
+    }
+
+    private void GoSetup_Click(object? sender, RoutedEventArgs e) => Tabs.SelectedIndex = 2;
+
+    /// <summary>
+    /// A filled button means "this is the thing to press". Start polling only earns the fill when
+    /// there is a sign-in to poll with and nothing is polling yet.
+    /// </summary>
+    private void UpdateStartStopVisual() => SetPrimary(StartStopButton, IsSetUp && !_polling);
+
+    private void PassChange_Click(object? sender, RoutedEventArgs e) => UpdatePassphraseCard(false);
+
+    /// <summary>
+    /// A saved passphrase card collapses to its header: the state, Lock now, and a way back in if
+    /// he wants to change it. It opens by itself whenever there is nothing saved to open.
+    /// </summary>
+    private void UpdatePassphraseCard(bool saved)
+    {
+        PassFields.IsVisible = !saved;
+        PassChangeButton.IsVisible = saved;
     }
 
     private void ShowKey_Changed(object? sender, RoutedEventArgs e)
@@ -991,10 +990,10 @@ public partial class MainWindow : Window
 
     // ---------- updates ----------
 
-    private async void Update_Click(object? sender, RoutedEventArgs e)
-    {
-        var button = sender as Button;
+    private async void Update_Click(object? sender, RoutedEventArgs e) => await RunUpdateCheckAsync(sender as Button);
 
+    private async Task RunUpdateCheckAsync(Button? button)
+    {
         if (_pendingUpdate is not null)
         {
             await InstallPendingUpdateAsync(button);
@@ -1012,6 +1011,7 @@ public partial class MainWindow : Window
             var info = await service.CheckAsync(_settings, CancellationToken.None);
             if (info is null)
             {
+                UpdateStrip.IsVisible = false;
                 UpdateMessageText.Foreground = Red;
                 UpdateMessageText.Text = "Couldn't check for updates. This repo is private, so GitHub needs a token, add one below.";
                 SetStatus("Update check failed, add a token below.");
@@ -1020,6 +1020,7 @@ public partial class MainWindow : Window
 
             if (!UpdateService.IsNewer(info.Version, UpdateService.CurrentVersion))
             {
+                UpdateStrip.IsVisible = false;
                 UpdateMessageText.Foreground = Hint;
                 UpdateMessageText.Text = UpdateService.IsNewer(UpdateService.CurrentVersion, info.Version)
                     ? $"You're running a build newer than the latest release ({info.Tag})."
@@ -1030,6 +1031,9 @@ public partial class MainWindow : Window
 
             _pendingUpdate = info;
             if (button is not null) button.Content = $"Install v{info.Version}";
+            UpdateStripText.Text = $"v{info.Version} is available";
+            UpdateStripButton.Content = $"Install v{info.Version}";
+            UpdateStrip.IsVisible = true;
             UpdateMessageText.Foreground = Hint;
             UpdateMessageText.Text = $"v{info.Version} is on the update channel. Press the button again to download, verify and install it.";
             SetStatus($"Update check finished: v{info.Version} is available.");
@@ -1061,6 +1065,8 @@ public partial class MainWindow : Window
         var info = _pendingUpdate!;
         if (button is not null) button.IsEnabled = false;
         UpdateMessageText.Text = $"Downloading v{info.Version}…";
+        UpdateStripText.Text = $"Installing v{info.Version}…";
+        UpdateStripButton.IsVisible = false;
         try
         {
             using var service = new UpdateService();
@@ -1177,15 +1183,43 @@ public partial class MainWindow : Window
         VaultStatus.Text = "Saved sign-in open. The file on disk stays encrypted.";
         VaultStateText.Text = $"Saved · {DateTime.Now:HH:mm:ss}";
         VaultStateText.Foreground = Green;
+        UpdatePassphraseCard(true);
         ShowSaved(DateTime.Now);
         SetStatus(footer);
-        SetRunState("idle", Grey);
+        SetRunState("ready, not polling", Grey);
         // The run key only exists in memory while the vault is open, so the Preparation checks
         // read "missing" until this point. Re-run them now that it is loaded.
         RunChecks();
         UpdateSavedIndicators();
 
+        _ = AutoCheckForUpdateAsync();
         if (_settings.AutoStart) _ = StartPollingAsync();
+    }
+
+    /// <summary>
+    /// The strip is only allowed to mention an update when one exists, so the app asks GitHub once
+    /// at startup and stays quiet when there is nothing newer.
+    /// </summary>
+    private async Task AutoCheckForUpdateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.UpdateToken)) return;
+        try
+        {
+            using var service = new UpdateService();
+            var info = await service.CheckAsync(_settings, CancellationToken.None);
+            if (info is null) return;
+            if (!UpdateService.IsNewer(info.Version, UpdateService.CurrentVersion)) return;
+            _pendingUpdate = info;
+            UpdateStripText.Text = $"v{info.Version} is available";
+            UpdateStripButton.Content = $"Install v{info.Version}";
+            UpdateStrip.IsVisible = true;
+            UpdateButton.Content = $"Install v{info.Version}";
+            UpdateMessageText.Text = $"v{info.Version} is on the update channel.";
+        }
+        catch
+        {
+            // A quiet check never speaks: the button on Advanced is there for a real answer.
+        }
     }
 
     private void KeyringBox_Changed(object? sender, RoutedEventArgs e)
@@ -1208,6 +1242,7 @@ public partial class MainWindow : Window
     {
         VaultStateText.Text = "Locked";
         VaultStateText.Foreground = Amber;
+        UpdatePassphraseCard(false);
         _locked = true;
         _vaultKey = null;
         StopPolling();
@@ -1273,6 +1308,7 @@ public partial class MainWindow : Window
         SetRunState("idle", Grey);
         VaultStateText.Text = "Not saved yet";
         VaultStateText.Foreground = Hint;
+        UpdatePassphraseCard(false);
         VaultStatus.Text = "Saved sign-in deleted. Paste the run key and save it again with a new passphrase.";
         SetStatus("Sign in again: the old saved sign-in is gone.");
     }
