@@ -110,6 +110,8 @@
 
             <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="14" Margin="0,0,0,12">
               <Button x:Name="StartStopButton" Classes="primary" Content="Start polling" Click="StartStop_Click" />
+              <TextBlock x:Name="StartStopHint" Text="Paste the run key on Preparation first." Foreground="#D8A657"
+                         VerticalAlignment="Center" IsVisible="False" />
               <Button x:Name="DropButton" Content="Drop current task" Click="Drop_Click" IsVisible="False" />
               <ProgressBar x:Name="ElapsedBar" Width="200" Height="6" Minimum="0" Maximum="390" Value="0"
                            IsVisible="False" VerticalAlignment="Center" Foreground="#1F6FEB" Background="#151B24" />

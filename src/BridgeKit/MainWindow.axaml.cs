@@ -804,6 +804,8 @@ public partial class MainWindow : Window
             RunDot.Fill = Grey;
             RunStateText.Text = "ready, not polling";
         }
+
+        UpdateStartStopVisual();
     }
 
     private void GoSetup_Click(object? sender, RoutedEventArgs e) => Tabs.SelectedIndex = 2;
@@ -812,7 +814,15 @@ public partial class MainWindow : Window
     /// A filled button means "this is the thing to press". Start polling only earns the fill when
     /// there is a sign-in to poll with and nothing is polling yet.
     /// </summary>
-    private void UpdateStartStopVisual() => SetPrimary(StartStopButton, IsSetUp && !_polling);
+    private void UpdateStartStopVisual()
+    {
+        var setUp = IsSetUp;
+        StartStopButton.IsEnabled = setUp;
+        SetPrimary(StartStopButton, setUp && !_polling);
+        SetPrimary(SetUpButton, !setUp);
+        StartStopHint.Foreground = Amber;
+        StartStopHint.IsVisible = !setUp;
+    }
 
     private void PassChange_Click(object? sender, RoutedEventArgs e) => UpdatePassphraseCard(false);
 
