@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="wasla">
+  <title>wasla</title>
+  <rect width="1024" height="1024" rx="224" fill="#0E3A44"/>
+  <path d="M288 700 V540 A224 224 0 0 1 736 540 V700" fill="none" stroke="#74E3BE" stroke-width="120" stroke-linecap="round"/>
+</svg>
