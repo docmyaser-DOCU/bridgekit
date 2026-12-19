@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="BridgeKit.MainWindow"
-        Title="Bridge Kit"
+        Title="wasla"
         Width="1120" Height="780" MinWidth="940" MinHeight="660"
         Background="#0E1116"
         FontSize="13">
@@ -70,13 +70,10 @@
     <DockPanel>
       <Border DockPanel.Dock="Top" Background="#121820" BorderBrush="#1E2733" BorderThickness="0,0,0,1" Padding="18,13">
         <StackPanel Orientation="Horizontal" Spacing="12">
-          <Border Width="36" Height="36" CornerRadius="10" Background="#12463A">
-            <TextBlock Text="W" FontSize="18" FontWeight="Bold" Foreground="#4ADE9B"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
+          <Image Width="36" Height="36" Source="avares://wasla/Assets/wasla.png" Stretch="Uniform" />
           <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="Bridge Kit" FontSize="18" FontWeight="SemiBold" Foreground="#E8EDF4" />
-            <TextBlock x:Name="VersionText" Text="v0.4.0 · linux-x64" FontSize="11" Foreground="#7C8899" />
+            <TextBlock Text="wasla" FontSize="18" FontWeight="SemiBold" Foreground="#E8EDF4" />
+            <TextBlock x:Name="VersionText" Text="v0.5.0 · linux-x64" FontSize="11" Foreground="#7C8899" />
           </StackPanel>
         </StackPanel>
       </Border>
@@ -219,6 +216,8 @@
                   <TextBox x:Name="KeyBox" TextChanged="Field_Changed" PasswordChar="●" Watermark="paste the worker's run key" />
                   <CheckBox x:Name="ShowKeyBox" Content="Show" Foreground="#93A1B3" Margin="0,6,0,0"
                             Checked="ShowKey_Changed" Unchecked="ShowKey_Changed" />
+                  <TextBlock Classes="hint" Margin="0,4,0,0"
+                             Text="Kept in ~/.config/wasla/settings.json, readable only by your own Linux account. No passphrase is asked, here or at launch." />
                   <TextBlock Classes="label" Text="CHECK FOR WORK EVERY (SECONDS)" />
                   <TextBox x:Name="PollBox" TextChanged="Field_Changed" Width="120" HorizontalAlignment="Left" />
                   <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
@@ -291,42 +290,11 @@
                     <TextBlock Grid.Row="1" Grid.Column="1" x:Name="UpdatePathText" Text=""
                                Foreground="#8B98A9" TextWrapping="Wrap" Margin="0,2" />
                   </Grid>
-                  <TextBlock Classes="label" Text="UPDATE TOKEN (ONLY NEEDED WHILE THE REPO IS PRIVATE)" />
+                  <TextBlock Classes="label" Text="UPDATE TOKEN (ONLY NEEDED WHILE THE REPO IS PRIVATE — KEPT IN THE SAME FILE)" />
                   <TextBox x:Name="UpdateTokenBox" TextChanged="Field_Changed" PasswordChar="●" Watermark="read-only token for this repo" />
                   <TextBlock x:Name="UpdateMessageText" Classes="hint" Margin="0,8,0,0" Text="Not checked yet." />
                   <TextBlock x:Name="UpdateDetailText" Classes="hint" Margin="0,4,0,0" IsVisible="False" />
                   <Button x:Name="UpdateButton" Content="Check for updates" Click="Update_Click" Margin="0,12,0,0" HorizontalAlignment="Left" />
-                </StackPanel>
-              </Border>
-
-              <Border Classes="card">
-                <StackPanel>
-                  <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="Passphrase" FontWeight="SemiBold" Foreground="#E8EDF4" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
-                      <TextBlock x:Name="VaultStateText" Text="Not saved yet" Foreground="#7C8899" VerticalAlignment="Center" />
-                      <Button x:Name="PassChangeButton" Content="Change passphrase" Click="PassChange_Click"
-                              IsVisible="False" Padding="10,4" FontSize="12" />
-                      <Button x:Name="PassLockButton" Content="Lock now" Click="LockNow_Click" Padding="10,4" FontSize="12" />
-                    </StackPanel>
-                  </Grid>
-                  <StackPanel x:Name="PassFields">
-                    <TextBlock Classes="hint" Margin="0,6,0,0"
-                               Text="Your sign-in is encrypted with your passphrase. The passphrase is never saved, so if you forget it you will sign in again." />
-                    <TextBlock Classes="label" Text="PASSPHRASE (AT LEAST 8 CHARACTERS)" />
-                    <TextBox x:Name="NewPassBox" PasswordChar="●" Watermark="choose a passphrase" />
-                    <TextBlock Classes="label" Text="REPEAT PASSPHRASE" />
-                    <TextBox x:Name="ConfirmPassBox" PasswordChar="●" Watermark="repeat it" />
-                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,14,0,0">
-                      <Button x:Name="SaveSignInButton" Content="Save sign-in (encrypted)" Click="SaveSignIn_Click" />
-                    </StackPanel>
-                  </StackPanel>
-                  <CheckBox x:Name="KeyringBox" Content="Open without asking on this computer (system keyring)"
-                            Margin="0,12,0,0" Click="KeyringBox_Changed" />
-                  <TextBlock x:Name="StorageText" Text="Storage: checking…" Foreground="#7C8899"
-                             FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
-                  <TextBlock x:Name="VaultStatus" Classes="hint" Margin="0,8,0,0"
-                             Text="No saved sign-in yet. Save one to keep the run key encrypted." />
                 </StackPanel>
               </Border>
 
@@ -345,13 +313,6 @@
                 </StackPanel>
               </Border>
 
-              <Border Classes="card" Padding="22,20">
-                <StackPanel>
-                  <TextBlock Text="Encryption" FontWeight="SemiBold" Foreground="#E8EDF4" FontSize="14" />
-                  <TextBlock Classes="hint" Margin="0,6,0,0"
-                             Text="PBKDF2-SHA256 with 210,000 rounds turns your passphrase into a key, and AES-256-GCM seals the sign-in with it. The sealed file is ~/.config/bridgekit/signin.vault.json. The key that opens it can sit in the system keyring so the app opens without asking." />
-                </StackPanel>
-              </Border>
             </StackPanel>
           </ScrollViewer>
         </TabItem>
@@ -359,25 +320,6 @@
       </TabControl>
     </DockPanel>
 
-    <Border x:Name="LockOverlay" Background="#0E1116" IsVisible="False">
-      <StackPanel Width="430" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-        <Border Width="46" Height="46" CornerRadius="12" Background="#12463A" HorizontalAlignment="Left">
-          <TextBlock Text="W" FontSize="22" FontWeight="Bold" Foreground="#4ADE9B"
-                     HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Border>
-        <TextBlock Text="Locked" FontSize="24" FontWeight="SemiBold" Foreground="#E8EDF4" />
-        <TextBlock Text="Type your passphrase to open the saved sign-in."
-                   Foreground="#93A1B3" TextWrapping="Wrap" Margin="0,0,0,4" />
-        <TextBox x:Name="UnlockBox" PasswordChar="●" Watermark="passphrase" />
-        <CheckBox x:Name="ShowPassBox" Content="Show" Foreground="#93A1B3"
-                  Checked="ShowPass_Changed" Unchecked="ShowPass_Changed" />
-        <Button Classes="primary" Content="Unlock" Click="Unlock_Click"
-                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-        <Button Content="Forgot it? Sign in again" Click="Forgot_Click"
-                Background="Transparent" BorderThickness="0" Foreground="#5AA9FF"
-                HorizontalAlignment="Left" Padding="0" />
-        <TextBlock x:Name="UnlockError" Foreground="#F07178" TextWrapping="Wrap" IsVisible="False" />
-      </StackPanel>
-    </Border>
   </Grid>
 </Window>
+
