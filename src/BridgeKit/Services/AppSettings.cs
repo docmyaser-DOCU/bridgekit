@@ -13,9 +13,10 @@ public sealed class AppSettings
 
     /// <summary>
     /// Value of the worker secret OC_RUN_KEY, sent as x-oc-key.
-    /// Never written to settings.json: it lives in the encrypted vault (see SecretVault).
+    /// It is kept in settings.json, which is written mode 600: only the Linux account that runs
+    /// wasla can read it, and only while that account is logged in. There is no passphrase on top
+    /// of it, so the machine's own user session is what protects it.
     /// </summary>
-    [JsonIgnore]
     public string RunKey { get; set; } = "";
 
     /// <summary>How long to wait between claims, in seconds.</summary>
@@ -42,15 +43,11 @@ public sealed class AppSettings
     /// <summary>owner/repo used by the Update button.</summary>
     public string UpdateRepo { get; set; } = "docmyaser-DOCU/bridgekit";
 
-    /// <summary>Optional token for the update check while the repo is private. Vault only.</summary>
-    [JsonIgnore]
-    public string UpdateToken { get; set; } = "";
-
     /// <summary>
-    /// Keep the vault key in the system keyring so the app opens without asking. The vault file
-    /// itself stays encrypted; only the key is handed to libsecret/gnome-keyring.
+    /// Optional token for the update check while the repo is private. Kept in settings.json
+    /// (mode 600) next to the run key, for the same reason and with the same protection.
     /// </summary>
-    public bool RememberOnThisComputer { get; set; } = true;
+    public string UpdateToken { get; set; } = "";
 
     [JsonIgnore]
     public string EffectiveWorkspaceDir =>
@@ -62,12 +59,48 @@ public sealed class AppSettings
 public static class SettingsStore
 {
     public static string ConfigDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "wasla");
+
+    /// <summary>The folder the app used while it was called Bridge Kit.</summary>
+    private static string LegacyConfigDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "bridgekit");
+
+    private static bool _migrated;
+
+    /// <summary>
+    /// 0.5.0 renamed the app to wasla, so its folder moved too. On the first start the old files
+    /// are copied across instead of the app coming up empty: the run key, the update token and
+    /// the task history all live in this folder. Nothing in the old folder is changed or deleted.
+    /// </summary>
+    public static void EnsureMigrated()
+    {
+        if (_migrated) return;
+        _migrated = true;
+        try
+        {
+            if (!Directory.Exists(LegacyConfigDir)) return;
+            if (Directory.Exists(ConfigDir) && Directory.GetFileSystemEntries(ConfigDir).Length > 0) return;
+
+            Directory.CreateDirectory(ConfigDir);
+            foreach (var name in new[] { "settings.json", "jobs.json" })
+            {
+                var from = Path.Combine(LegacyConfigDir, name);
+                if (!File.Exists(from)) continue;
+                var to = Path.Combine(ConfigDir, name);
+                if (!File.Exists(to)) File.Copy(from, to);
+            }
+        }
+        catch
+        {
+            // A migration that fails must never stop the app from opening.
+        }
+    }
 
     private static string FilePath => Path.Combine(ConfigDir, "settings.json");
 
     public static AppSettings Load()
     {
+        EnsureMigrated();
         try
         {
             if (File.Exists(FilePath))
@@ -108,3 +141,4 @@ public static class SettingsStore
         }
     }
 }
+
