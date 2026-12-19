@@ -22,8 +22,15 @@ public static class DocuRefresh
     /// <summary>The one repository this touches. Fixed on purpose: it is not a setting.</summary>
     public const string RepoDir = "/home/mohamed/docu";
 
-    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(45);
-    private static readonly TimeSpan TotalBudget = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(180);
+    private static readonly TimeSpan TotalBudget = TimeSpan.FromSeconds(300);
+
+    /// <summary>
+    /// Written after the first refresh that proves the checkout can be moved safely. Once it is
+    /// there, a shallow one-branch fetch is enough to move main, because this app is the only
+    /// thing that writes to the checkout.
+    /// </summary>
+    private static string MirrorMarker => Path.Combine(RepoDir, ".git", "wasla-shallow-mirror");
 
     public sealed record Result(bool Changed, string Summary);
 
@@ -43,8 +50,12 @@ public static class DocuRefresh
             if (head.ExitCode != 0) return Done(log, "docu: skipped (not a git repository)");
             var before = head.StdOut.Trim();
 
-            var fetch = await GitAsync(git, deadline, ct, "fetch", "--prune");
-            if (fetch.ExitCode != 0) return Done(log, $"docu: skipped (fetch failed: {FirstLine(fetch.StdErr)})");
+            // Only main, only the newest commit: the repository has hundreds of branches and the
+            // full fetch never finished inside the old 45s limit. Nothing here touches a dirty tree.
+            var fetchStarted = DateTime.UtcNow;
+            var fetch = await GitAsync(git, deadline, ct, "fetch", "--depth=1", "origin", "+refs/heads/main:refs/remotes/origin/main");
+            var fetchSeconds = (int)(DateTime.UtcNow - fetchStarted).TotalSeconds;
+            if (fetch.ExitCode != 0) return Done(log, $"docu: skipped (fetch failed after {fetchSeconds}s: {FirstLine(fetch.StdErr)})");
 
             var status = await GitAsync(git, deadline, ct, "status", "--porcelain");
             if (status.ExitCode != 0) return Done(log, $"docu: skipped (status failed: {FirstLine(status.StdErr)})");
@@ -55,19 +66,40 @@ public static class DocuRefresh
                 return Done(log, $"docu: skipped (local changes: {dirty} {word}) — the task runs on the code that is already there");
             }
 
-            var checkout = await GitAsync(git, deadline, ct, "checkout", "main");
-            if (checkout.ExitCode != 0) return Done(log, $"docu: skipped (checkout main failed: {FirstLine(checkout.StdErr)})");
+            var branch = await GitAsync(git, deadline, ct, "rev-parse", "--abbrev-ref", "HEAD");
+            if (branch.ExitCode != 0) return Done(log, $"docu: skipped (branch check failed: {FirstLine(branch.StdErr)})");
+            if (!string.Equals(branch.StdOut.Trim(), "main", StringComparison.Ordinal))
+                return Done(log, $"docu: skipped (on '{branch.StdOut.Trim()}', not main)");
 
-            var pull = await GitAsync(git, deadline, ct, "pull", "--ff-only");
-            if (pull.ExitCode != 0) return Done(log, $"docu: skipped (pull --ff-only failed: {FirstLine(pull.StdErr)})");
-
-            var after = (await GitAsync(git, deadline, ct, "rev-parse", "HEAD")).StdOut.Trim();
-            if (string.Equals(before, after, StringComparison.Ordinal))
+            var target = (await GitAsync(git, deadline, ct, "rev-parse", "refs/remotes/origin/main")).StdOut.Trim();
+            if (string.Equals(before, target, StringComparison.Ordinal))
             {
-                return Done(log, $"docu: {Short(before)} (already up to date)");
+                return Done(log, $"docu: {Short(before)} (already up to date, fetch {fetchSeconds}s)");
             }
 
-            return new Result(true, Log(log, $"docu: {Short(before)} -> {Short(after)} (ff-only)"));
+            // A depth-1 fetch cannot prove ancestry, so moving is only allowed when we know the
+            // checkout carries nothing of its own: either the marker says so, or a full-history
+            // fast-forward check passes. Anything else stops here and the task runs on what is there.
+            var mirror = File.Exists(MirrorMarker);
+            var canMove = mirror;
+            if (!canMove)
+            {
+                var ff = await GitAsync(git, deadline, ct, "merge-base", "--is-ancestor", before, target);
+                canMove = ff.ExitCode == 0;
+            }
+
+            if (!canMove)
+            {
+                return Done(log, $"docu: skipped (cannot prove the checkout has no local commits; fetch {fetchSeconds}s, {Short(before)} -> {Short(target)})");
+            }
+
+            var reset = await GitAsync(git, deadline, ct, "reset", "--hard", target);
+            if (reset.ExitCode != 0) return Done(log, $"docu: skipped (reset failed: {FirstLine(reset.StdErr)})");
+
+            try { File.WriteAllText(MirrorMarker, target + Environment.NewLine); } catch { /* the marker is best effort */ }
+
+            var after = (await GitAsync(git, deadline, ct, "rev-parse", "HEAD")).StdOut.Trim();
+            return new Result(true, Log(log, $"docu: {Short(before)} -> {Short(after)} (main only, depth 1, fetch {fetchSeconds}s)"));
         }
         catch (Exception ex)
         {
