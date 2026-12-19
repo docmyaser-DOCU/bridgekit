@@ -1,0 +1,61 @@
+name: release
+
+# Builds the self-contained linux-x64 package on a runner and attaches it to a GitHub release.
+# Fires on a tag push (git push --tags), on a release published from the web UI (which is how the
+# v0.5.0 tag gets created without a local clone), and by hand from the Actions tab.
+
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish, for example v0.5.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build the linux-x64 package
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Attach the package to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${RELEASE_TAG:-${INPUT_TAG:-$REF_TAG}}"
+          VERSION="${TAG#v}"
+          ASSET="publish/wasla-${VERSION}-linux-x64.tar.gz"
+          if [ ! -f "$ASSET" ]; then
+            echo "::error::no asset at $ASSET"
+            ls -l publish
+            exit 1
+          fi
+          echo "asset: $ASSET ($(stat -c%s "$ASSET") bytes)"
+          sha256sum "$ASSET"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --target "$GITHUB_SHA" \
+              --title "wasla $VERSION" \
+              --notes "wasla $VERSION, built from $GITHUB_SHA by .github/workflows/release.yml."
+          fi
