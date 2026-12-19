@@ -1,0 +1,59 @@
+name: release
+
+# Builds the self-contained linux-x64 package on a runner and attaches it to the GitHub release
+# for the tag. Publishing a release from the web UI creates the tag, and GitHub then fires a tag
+# push, so that is the one trigger: an extra `release: published` trigger raced the upload and
+# failed with HTTP 404 on the asset endpoint while the release was still being created.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish, for example v0.5.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build the linux-x64 package
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Attach the package to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_TAG}"
+          VERSION="${TAG#v}"
+          ASSET="publish/wasla-${VERSION}-linux-x64.tar.gz"
+          if [ ! -f "$ASSET" ]; then
+            echo "::error::no asset at $ASSET"
+            ls -l publish
+            exit 1
+          fi
+          echo "asset: $ASSET ($(stat -c%s "$ASSET") bytes)"
+          sha256sum "$ASSET"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --target "$GITHUB_SHA" \
+              --title "wasla $VERSION" \
+              --notes "wasla $VERSION, built from $GITHUB_SHA by .github/workflows/release.yml."
+          fi
