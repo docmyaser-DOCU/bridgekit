@@ -1,14 +1,13 @@
 name: release
 
-# Builds the self-contained linux-x64 package on a runner and attaches it to a GitHub release.
-# Fires on a tag push (git push --tags), on a release published from the web UI (which is how the
-# v0.5.0 tag gets created without a local clone), and by hand from the Actions tab.
+# Builds the self-contained linux-x64 package on a runner and attaches it to the GitHub release
+# for the tag. Publishing a release from the web UI creates the tag, and GitHub then fires a tag
+# push, so that is the one trigger: an extra `release: published` trigger raced the upload and
+# failed with HTTP 404 on the asset endpoint while the release was still being created.
 
 on:
   push:
     tags: ['v*']
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -37,11 +36,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REF_TAG: ${{ github.ref_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${RELEASE_TAG:-${INPUT_TAG:-$REF_TAG}}"
+          TAG="${INPUT_TAG:-$REF_TAG}"
           VERSION="${TAG#v}"
           ASSET="publish/wasla-${VERSION}-linux-x64.tar.gz"
           if [ ! -f "$ASSET" ]; then
