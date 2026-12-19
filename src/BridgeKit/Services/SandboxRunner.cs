@@ -133,15 +133,11 @@ public sealed class SandboxRunner
         var template = string.IsNullOrWhiteSpace(_settings.OpenCodeArgs) ? "{prompt}" : _settings.OpenCodeArgs;
         var arguments = BuildArguments(template, prompt);
 
-        // Bring the local DOCU checkout up to date before the task looks at it. This runs outside
-        // the sandbox on purpose (git has to write .git) and it can never fail the run: whatever
-        // goes wrong is one log line, and the task continues on the code that is already there.
+        // The DOCU checkout is refreshed after a run, never during one: a checkout moving under a
+        // task that is reading it is worse than a task on slightly older code. The next task starts
+        // on whatever the last run pulled. It runs outside the sandbox on purpose (git has to write
+        // .git), and it can never fail a run: whatever goes wrong is one log line.
         var refreshLine = "";
-        if (!readOnly)
-        {
-            var refresh = await DocuRefresh.RunAsync(_settings, log, ct);
-            refreshLine = refresh?.Summary ?? "";
-        }
 
         var bwrap = _settings.UseSandbox ? Which("bwrap") : null;
         var sandboxed = bwrap is not null;
@@ -250,18 +246,31 @@ public sealed class SandboxRunner
         var elapsed = (int)(DateTime.UtcNow - started).TotalSeconds;
         var body = captured.ToString();
 
+        RunOutcome outcome;
         if (killed)
         {
             var reason = ct.IsCancellationRequested
                 ? $"Stopped by hand after {elapsed}s."
                 : $"Stopped after {elapsed}s: the worker puts a task back in the queue at 400s, so the run is cut before that and reported as failed.";
-            return new RunOutcome(false, "failed", $"{Prefix(refreshLine)}{reason}\n\n{body}", -1, sandboxed);
+            outcome = new RunOutcome(false, "failed", $"{Prefix(refreshLine)}{reason}\n\n{body}", -1, sandboxed);
+        }
+        else
+        {
+            var code = process.ExitCode;
+            var ok = code == 0;
+            var output = string.IsNullOrWhiteSpace(body) ? "(the runner printed nothing)" : body;
+            outcome = new RunOutcome(ok, ok ? "done" : "failed", $"{Prefix(refreshLine)}exit {code} in {elapsed}s\n\n{output}", code, sandboxed);
         }
 
-        var code = process.ExitCode;
-        var ok = code == 0;
-        var output = string.IsNullOrWhiteSpace(body) ? "(the runner printed nothing)" : body;
-        return new RunOutcome(ok, ok ? "done" : "failed", $"{Prefix(refreshLine)}exit {code} in {elapsed}s\n\n{output}", code, sandboxed);
+        // Now that nothing is reading the checkout, bring it up to date for the next task. The run's
+        // own token is ignored here on purpose: a cancelled run still leaves a stale checkout behind.
+        if (!readOnly)
+        {
+            try { await DocuRefresh.RunAsync(_settings, log, CancellationToken.None); }
+            catch (Exception ex) { log?.Invoke($"docu: skipped ({ex.GetType().Name})"); }
+        }
+
+        return outcome;
     }
 
     /// <summary>
@@ -338,4 +347,3 @@ public sealed class SandboxRunner
         return result;
     }
 }
-
