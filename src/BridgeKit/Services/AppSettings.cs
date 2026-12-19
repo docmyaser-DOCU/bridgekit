@@ -40,6 +40,15 @@ public sealed class AppSettings
     /// <summary>Start polling as soon as the window opens.</summary>
     public bool AutoStart { get; set; } = false;
 
+    /// <summary>
+    /// Pull the local DOCU checkout (/home/mohamed/docu) up to date before a task starts.
+    /// The pull runs outside the sandbox, because the sandbox mounts everything read-only except
+    /// the work directory, so git could never write .git from inside it. Pull only, and it never
+    /// fails a task: a dirty tree or a failed pull is one log line and the task runs on the code
+    /// that is already on the machine.
+    /// </summary>
+    public bool RefreshDocuBeforeRun { get; set; } = true;
+
     /// <summary>owner/repo used by the Update button.</summary>
     public string UpdateRepo { get; set; } = "docmyaser-DOCU/bridgekit";
 

@@ -139,6 +139,7 @@ public partial class MainWindow : Window
         WorkDirBox.Text = _settings.WorkspaceDir;
         MaxRunBox.Text = _settings.MaxRunSeconds.ToString(CultureInfo.InvariantCulture);
         SandboxBox.IsChecked = _settings.UseSandbox;
+        RefreshDocuBox.IsChecked = _settings.RefreshDocuBeforeRun;
         AutoStartBox.IsChecked = _settings.AutoStart;
         UpdateTokenBox.Text = _settings.UpdateToken;
         _loadingFields = false;
@@ -263,6 +264,7 @@ public partial class MainWindow : Window
         _settings.WorkspaceDir = (WorkDirBox.Text ?? "").Trim();
         _settings.MaxRunSeconds = ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400);
         _settings.UseSandbox = SandboxBox.IsChecked == true;
+        _settings.RefreshDocuBeforeRun = RefreshDocuBox.IsChecked == true;
         _settings.AutoStart = AutoStartBox.IsChecked == true;
         _settings.UpdateToken = (UpdateTokenBox.Text ?? "").Trim();
     }

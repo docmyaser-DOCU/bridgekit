@@ -133,6 +133,16 @@ public sealed class SandboxRunner
         var template = string.IsNullOrWhiteSpace(_settings.OpenCodeArgs) ? "{prompt}" : _settings.OpenCodeArgs;
         var arguments = BuildArguments(template, prompt);
 
+        // Bring the local DOCU checkout up to date before the task looks at it. This runs outside
+        // the sandbox on purpose (git has to write .git) and it can never fail the run: whatever
+        // goes wrong is one log line, and the task continues on the code that is already there.
+        var refreshLine = "";
+        if (!readOnly)
+        {
+            var refresh = await DocuRefresh.RunAsync(_settings, log, ct);
+            refreshLine = refresh?.Summary ?? "";
+        }
+
         var bwrap = _settings.UseSandbox ? Which("bwrap") : null;
         var sandboxed = bwrap is not null;
 
@@ -245,14 +255,21 @@ public sealed class SandboxRunner
             var reason = ct.IsCancellationRequested
                 ? $"Stopped by hand after {elapsed}s."
                 : $"Stopped after {elapsed}s: the worker puts a task back in the queue at 400s, so the run is cut before that and reported as failed.";
-            return new RunOutcome(false, "failed", $"{reason}\n\n{body}", -1, sandboxed);
+            return new RunOutcome(false, "failed", $"{Prefix(refreshLine)}{reason}\n\n{body}", -1, sandboxed);
         }
 
         var code = process.ExitCode;
         var ok = code == 0;
         var output = string.IsNullOrWhiteSpace(body) ? "(the runner printed nothing)" : body;
-        return new RunOutcome(ok, ok ? "done" : "failed", $"exit {code} in {elapsed}s\n\n{output}", code, sandboxed);
+        return new RunOutcome(ok, ok ? "done" : "failed", $"{Prefix(refreshLine)}exit {code} in {elapsed}s\n\n{output}", code, sandboxed);
     }
+
+    /// <summary>
+    /// The update line rides at the top of the task output, so the result the worker receives says
+    /// which commit the task actually ran on even when nobody is watching the window.
+    /// </summary>
+    private static string Prefix(string line)
+        => string.IsNullOrWhiteSpace(line) ? "" : line + "\n\n";
 
     /// <summary>
     /// Builds the runner's argument list. The task text is handed over as one argument after
