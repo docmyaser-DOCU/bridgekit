@@ -625,6 +625,12 @@ public partial class MainWindow : Window
         {
             if (!_polling) return;
 
+            // A task that is still running keeps the loop busy on purpose: no claim attempt is
+            // expected while the runner works, so a quiet loop here is not a dead loop. Cancelling
+            // the poll token would also cancel the run (the run token is linked to it) and report
+            // the task as "Stopped by hand" even though nobody touched it.
+            if (_current is not null) { _lastAttemptAt = DateTime.UtcNow; return; }
+
             var limit = TimeSpan.FromSeconds(Math.Max(60, _settings.PollSeconds * 3 + 60));
             var since = _lastAttemptAt == default ? _pollStartedAt : _lastAttemptAt;
             if (since != default && DateTime.UtcNow - since < limit) return;
@@ -801,6 +807,9 @@ public partial class MainWindow : Window
         }
 
         var seconds = (int)(DateTime.UtcNow - _runStarted).TotalSeconds;
+        // The run is over: the loop is about to claim again, and the watchdog must not read the
+        // time spent inside the task as a quiet loop.
+        _lastAttemptAt = DateTime.UtcNow;
         _store.Finish(job.Id, outcome.State, outcome.Output, seconds, outcome.Sandboxed);
         RefreshJobs();
 
