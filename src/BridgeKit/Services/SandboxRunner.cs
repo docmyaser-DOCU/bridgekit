@@ -131,9 +131,7 @@ public sealed class SandboxRunner
         }
 
         var template = string.IsNullOrWhiteSpace(_settings.OpenCodeArgs) ? "{prompt}" : _settings.OpenCodeArgs;
-        var arguments = template.Contains("{prompt}", StringComparison.Ordinal)
-            ? SplitArguments(template.Replace("{prompt}", prompt, StringComparison.Ordinal))
-            : SplitArguments(template).Append(prompt).ToList();
+        var arguments = BuildArguments(template, prompt);
 
         var bwrap = _settings.UseSandbox ? Which("bwrap") : null;
         var sandboxed = bwrap is not null;
@@ -256,6 +254,40 @@ public sealed class SandboxRunner
         return new RunOutcome(ok, ok ? "done" : "failed", $"exit {code} in {elapsed}s\n\n{output}", code, sandboxed);
     }
 
+    /// <summary>
+    /// Builds the runner's argument list. The task text is handed over as one argument after
+    /// "--", so a prompt that begins with a dash ("-n ...", "--help ...") is read as text by the
+    /// runner instead of being parsed as a flag. Splitting the prompt on whitespace is what broke
+    /// every task whose first word started with a dash: OpenCode answered "Unrecognized flag".
+    /// </summary>
+    private static List<string> BuildArguments(string template, string prompt)
+    {
+        const string slot = "{prompt}";
+        var parts = SplitArguments(template);
+        var arguments = new List<string>();
+
+        foreach (var part in parts)
+        {
+            if (part == slot)
+            {
+                arguments.Add("--");
+                arguments.Add(prompt);
+            }
+            else
+            {
+                arguments.Add(part);
+            }
+        }
+
+        if (!parts.Contains(slot))
+        {
+            arguments.Add("--");
+            arguments.Add(prompt);
+        }
+
+        return arguments;
+    }
+
     private static List<string> SplitArguments(string template)
     {
         // Simple whitespace split with double-quote support: enough for a runner command line.
@@ -289,3 +321,4 @@ public sealed class SandboxRunner
         return result;
     }
 }
+
