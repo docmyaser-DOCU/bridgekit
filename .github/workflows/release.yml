@@ -4,6 +4,8 @@ name: release
 # for the tag. Publishing a release from the web UI creates the tag, and GitHub then fires a tag
 # push, so that is the one trigger: an extra `release: published` trigger raced the upload and
 # failed with HTTP 404 on the asset endpoint while the release was still being created.
+#
+# The version comes from the tag, so the binary reports the same version the release has.
 
 on:
   push:
@@ -28,9 +30,18 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Build the linux-x64 package
+        env:
+          REF_TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_TAG}"
+          VERSION="${TAG#v}"
           chmod +x build.sh
-          ./build.sh
+          VERSION="$VERSION" ./build.sh
+          ASSET="publish/wasla-${VERSION}-linux-x64.tar.gz"
+          echo "== the two entries the updaters look for:"
+          tar -tzf "$ASSET" | grep -E '^wasla/(wasla|BridgeKit)$'
 
       - name: Attach the package to the release
         env:
