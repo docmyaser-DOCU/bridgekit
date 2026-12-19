@@ -9,15 +9,21 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.4.0</Version>
-    <AssemblyVersion>0.4.0.0</AssemblyVersion>
-    <FileVersion>0.4.0.0</FileVersion>
-    <InformationalVersion>0.4.0</InformationalVersion>
-    <Product>Bridge Kit</Product>
-    <AssemblyName>BridgeKit</AssemblyName>
+    <Version>0.5.0</Version>
+    <AssemblyVersion>0.5.0.0</AssemblyVersion>
+    <FileVersion>0.5.0.0</FileVersion>
+    <InformationalVersion>0.5.0</InformationalVersion>
+    <Product>wasla</Product>
+    <AssemblyName>wasla</AssemblyName>
     <RootNamespace>BridgeKit</RootNamespace>
     <EnableDefaultAvaloniaItems>true</EnableDefaultAvaloniaItems>
+    <ApplicationIcon>Assets/wasla.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/wasla.png" />
+    <AvaloniaResource Include="Assets/wasla.svg" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.24" />
@@ -27,3 +33,4 @@
   </ItemGroup>
 
 </Project>
+

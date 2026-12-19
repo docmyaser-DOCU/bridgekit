@@ -79,7 +79,7 @@ public sealed class UpdateService : IDisposable
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com" + path);
         request.Headers.TryAddWithoutValidation("accept", "application/vnd.github+json");
-        request.Headers.TryAddWithoutValidation("user-agent", $"BridgeKit/{CurrentVersion}");
+        request.Headers.TryAddWithoutValidation("user-agent", $"wasla/{CurrentVersion}");
         if (tokenSent)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
@@ -186,7 +186,7 @@ public sealed class UpdateService : IDisposable
         {
             var first = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
             // GitHub's API answers 403 to a request with no User-Agent; the check sets one, so must this.
-            first.Headers.TryAddWithoutValidation("user-agent", $"BridgeKit/{CurrentVersion}");
+            first.Headers.TryAddWithoutValidation("user-agent", $"wasla/{CurrentVersion}");
             if (hasToken)
             {
                 first.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.UpdateToken.Trim());
@@ -237,15 +237,18 @@ public sealed class UpdateService : IDisposable
         }
 
         var executable = FindExecutable(extractDir);
-        if (executable is null) throw new InvalidOperationException("The tarball does not contain a BridgeKit executable.");
+        if (executable is null) throw new InvalidOperationException($"The tarball does not contain a {ExeName} executable.");
 
         log($"staged at {Path.GetDirectoryName(executable)}");
         return Path.GetDirectoryName(executable)!;
     }
 
+    /// <summary>The file name this copy runs as, so a renamed build still finds itself in a tarball.</summary>
+    private static string ExeName => Path.GetFileName(Environment.ProcessPath ?? "wasla");
+
     private static string? FindExecutable(string dir)
     {
-        foreach (var candidate in Directory.EnumerateFiles(dir, "BridgeKit", SearchOption.AllDirectories))
+        foreach (var candidate in Directory.EnumerateFiles(dir, ExeName, SearchOption.AllDirectories))
         {
             return candidate;
         }
@@ -259,7 +262,8 @@ public sealed class UpdateService : IDisposable
     /// </summary>
     public static void LaunchSwap(string stagedDir, string currentDir, Action<string> log)
     {
-        var script = Path.Combine(Path.GetTempPath(), $"bridgekit-update-{DateTime.UtcNow:HHmmss}.sh");
+        var script = Path.Combine(Path.GetTempPath(), $"wasla-update-{DateTime.UtcNow:HHmmss}.sh");
+        var exe = Path.GetFileName(Environment.ProcessPath ?? "wasla");
         var backup = currentDir.TrimEnd('/') + ".old";
         var body = $"""
             #!/bin/bash
@@ -270,7 +274,7 @@ public sealed class UpdateService : IDisposable
             mv "{currentDir}" "{backup}"
             cp -a "{stagedDir}" "{currentDir}"
             rm -rf "{backup}"
-            nohup "{currentDir}/BridgeKit" >/dev/null 2>&1 &
+            nohup "{currentDir}/{exe}" >/dev/null 2>&1 &
             """;
         File.WriteAllText(script, body);
         File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -285,3 +289,4 @@ public sealed class UpdateService : IDisposable
         log("update staged; the app will restart into the new version");
     }
 }
+

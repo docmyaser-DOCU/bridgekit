@@ -12,6 +12,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using BridgeKit.Services;
 
@@ -75,10 +76,6 @@ public partial class MainWindow : Window
     private UpdateInfo? _pendingUpdate;
     private bool _polling;
 
-    private byte[]? _vaultKey;
-    private byte[] _vaultSalt = Array.Empty<byte>();
-    private int _vaultIterations = SecretVault.DefaultIterations;
-    private bool _locked;
     private bool _loadingFields;
     private DateTime? _savedAt;
     private string? _lastSummary;
@@ -115,11 +112,13 @@ public partial class MainWindow : Window
         RenderLog();
         UpdateSavedIndicators();
         EnsureLauncher();
-        _ = UpdateStorageLineAsync();
+        ApplyIcon();
 
         Closing += (_, _) => StopPolling();
 
-        ApplyVaultState();
+        // The app opens straight into the window: there is no passphrase and no lock screen, so
+        // the startup work that used to wait for the vault now just runs.
+        _ = AutoCheckForUpdateAsync();
 
         if (_settings.AutoStart && !string.IsNullOrWhiteSpace(_settings.RunKey))
         {
@@ -142,7 +141,6 @@ public partial class MainWindow : Window
         SandboxBox.IsChecked = _settings.UseSandbox;
         AutoStartBox.IsChecked = _settings.AutoStart;
         UpdateTokenBox.Text = _settings.UpdateToken;
-        KeyringBox.IsChecked = _settings.RememberOnThisComputer;
         _loadingFields = false;
         UpdateSignInHint();
         UpdateSavedIndicators();
@@ -250,48 +248,9 @@ public partial class MainWindow : Window
     {
         ReadFieldsIntoSettings();
         SettingsStore.Save(_settings);
-        var note = PersistSecrets();
         ShowSaved(DateTime.Now);
-        SetStatus(note);
+        SetStatus("Settings saved to ~/.config/wasla/settings.json (mode 600).");
         RunChecks();
-    }
-
-    /// <summary>
-    /// The update token is a credential, so it never goes into settings.json: it is kept only in
-    /// the encrypted vault. Save therefore has to write the vault as well, otherwise a token the
-    /// user just typed looks saved and is gone at the next start.
-    /// </summary>
-    private string PersistSecrets(bool fromSignIn = false)
-    {
-        var lead = fromSignIn ? "Sign-in saved encrypted" : "Settings saved";
-        var settingsOnly = lead + " to ~/.config/bridgekit/settings.json.";
-        var token = (_settings.UpdateToken ?? "").Trim();
-        var hasToken = token.Length > 0;
-
-        if (_vaultKey is null)
-        {
-            if (!hasToken) return settingsOnly;
-
-            VaultStatus.Foreground = Amber;
-            VaultStatus.Text = "The update token is not stored yet: it is only ever kept in the encrypted vault, and no saved sign-in is open. Choose a passphrase below and press Save sign-in (encrypted).";
-            return lead + ", but the update token is not stored: it needs an unlocked saved sign-in.";
-        }
-
-        // An empty field is a deliberate clear, so the vault is written either way.
-        SecretVault.Save(_vaultKey, _vaultSalt, _vaultIterations,
-            new SecretVault.Payload(_settings.RunKey ?? "", token));
-
-        VaultStatus.Foreground = Green;
-        VaultStatus.Text = hasToken
-            ? $"Saved · {DateTime.Now:HH:mm:ss} — the run key and the update token are sealed in the vault."
-            : $"Saved · {DateTime.Now:HH:mm:ss} — the run key is sealed in the vault, and no update token is stored.";
-        VaultStateText.Text = $"Saved · {DateTime.Now:HH:mm:ss}";
-        VaultStateText.Foreground = Green;
-        UpdatePassphraseCard(true);
-
-        return hasToken
-            ? lead + "; the run key and the update token are saved encrypted in the vault."
-            : lead + "; the run key is saved encrypted in the vault, and the stored update token is cleared.";
     }
 
     private void ReadFieldsIntoSettings()
@@ -348,23 +307,29 @@ public partial class MainWindow : Window
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 ".local", "share", "applications");
             Directory.CreateDirectory(dir);
-            var file = Path.Combine(dir, "bridgekit.desktop");
-            var exe = Path.Combine(AppContext.BaseDirectory.TrimEnd('/'), "BridgeKit");
+            var file = Path.Combine(dir, "wasla.desktop");
+            var exe = Path.Combine(AppContext.BaseDirectory.TrimEnd('/'), ExeName);
             var body = string.Join("\n", new[]
             {
                 "[Desktop Entry]",
                 "Type=Application",
-                "Name=Bridge Kit",
+                "Name=wasla",
                 "Comment=Runs tasks from the worker on this machine",
                 $"Exec={exe}",
+                "Icon=wasla",
                 "Terminal=false",
                 "Categories=Utility;",
-                "StartupWMClass=BridgeKit",
+                "StartupWMClass=wasla",
                 "",
             });
             if (File.Exists(file) && File.ReadAllText(file) == body) return;
             File.WriteAllText(file, body);
             File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+            // The old Bridge Kit entry would open the old binary, so it goes when the new one lands.
+            var stale = Path.Combine(dir, "bridgekit.desktop");
+            if (File.Exists(stale)) File.Delete(stale);
+
             AppendLog($"launcher points at {exe}");
         }
         catch (Exception ex)
@@ -373,45 +338,42 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>The name this copy runs as, so a renamed build still finds and restarts itself.</summary>
+    private static string ExeName => Path.GetFileName(Environment.ProcessPath ?? "wasla");
+
     /// <summary>
-    /// One line that answers "where is my key kept" without a terminal: the keyring, or the
-    /// passphrase only, with the reason the keyring was not used.
+    /// The window icon, and the copy the desktop entry points at. The icon is embedded in the
+    /// assembly, so the menu and the task switcher still show it after the folder is replaced by
+    /// an update; the file on disk is only there for the desktop entry to name.
     /// </summary>
-    private async Task UpdateStorageLineAsync()
+    private void ApplyIcon()
     {
-        if (!_settings.RememberOnThisComputer)
-        {
-            StorageText.Foreground = Hint;
-            StorageText.Text = "Storage: passphrase only — the keyring is turned off";
-            return;
-        }
-
-        StorageText.Foreground = Hint;
-        StorageText.Text = "Storage: checking the system keyring…";
-
-        string? key = null;
         try
         {
-            var probe = Task.Run(Keyring.TryGetKey);
-            if (await Task.WhenAny(probe, Task.Delay(TimeSpan.FromSeconds(4))) == probe)
-                key = await probe;
+            var uri = new Uri($"avares://{typeof(MainWindow).Assembly.GetName().Name}/Assets/wasla.png");
+            Icon = new WindowIcon(AssetLoader.Open(uri));
         }
-        catch
+        catch (Exception ex)
         {
-            key = null;
+            AppendLog("window icon not set: " + ex.Message);
         }
 
-        if (!string.IsNullOrWhiteSpace(key))
+        try
         {
-            StorageText.Foreground = Green;
-            StorageText.Text = "Storage: system keyring — this computer opens the sign-in without asking";
-            AppendLog("storage: the vault key is in the system keyring");
-            return;
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".local", "share", "icons", "hicolor", "256x256", "apps");
+            Directory.CreateDirectory(dir);
+            var target = Path.Combine(dir, "wasla.png");
+            var uri = new Uri($"avares://{typeof(MainWindow).Assembly.GetName().Name}/Assets/wasla.png");
+            using var source = AssetLoader.Open(uri);
+            using var file = File.Create(target);
+            source.CopyTo(file);
         }
-
-        StorageText.Foreground = Amber;
-        StorageText.Text = "Storage: passphrase only — " + Keyring.Status;
-        AppendLog("storage: keyring not used — " + Keyring.Status);
+        catch (Exception ex)
+        {
+            AppendLog("desktop icon not written: " + ex.Message);
+        }
     }
 
     private void BeginLogBlock(string title)
@@ -563,12 +525,6 @@ public partial class MainWindow : Window
 
     private async Task StartPollingAsync()
     {
-        if (_locked)
-        {
-            SetStatus("Unlock first: the saved sign-in is closed.");
-            return;
-        }
-
         ReadFieldsIntoSettings();
         if (string.IsNullOrWhiteSpace(_settings.RunKey))
         {
@@ -822,18 +778,6 @@ public partial class MainWindow : Window
         SetPrimary(SetUpButton, !setUp);
         StartStopHint.Foreground = Amber;
         StartStopHint.IsVisible = !setUp;
-    }
-
-    private void PassChange_Click(object? sender, RoutedEventArgs e) => UpdatePassphraseCard(false);
-
-    /// <summary>
-    /// A saved passphrase card collapses to its header: the state, Lock now, and a way back in if
-    /// he wants to change it. It opens by itself whenever there is nothing saved to open.
-    /// </summary>
-    private void UpdatePassphraseCard(bool saved)
-    {
-        PassFields.IsVisible = !saved;
-        PassChangeButton.IsVisible = saved;
     }
 
     private void ShowKey_Changed(object? sender, RoutedEventArgs e)
@@ -1094,118 +1038,6 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---------- saved sign-in (passphrase lock) ----------
-
-    private void ApplyVaultState()
-    {
-        if (!SecretVault.Exists)
-        {
-            UnlockUi();
-            VaultStateText.Text = "Not saved yet";
-            VaultStateText.Foreground = Hint;
-            VaultStatus.Text = "No saved sign-in yet. Save one to keep the run key encrypted.";
-            return;
-        }
-
-        LockUi();
-
-        if (!_settings.RememberOnThisComputer)
-        {
-            VaultStatus.Text = "Locked. Type your passphrase to open the saved sign-in.";
-            return;
-        }
-
-        _ = OpenFromKeyringAsync();
-    }
-
-    /// <summary>
-    /// Launch path: ask the desktop keyring for the vault key. Anything unexpected (no libsecret,
-    /// no keyring service, no entry, a key that no longer opens the file) leaves the lock screen
-    /// in place and says why, so the passphrase always remains a way in.
-    /// </summary>
-    private async Task OpenFromKeyringAsync()
-    {
-        VaultStatus.Foreground = Hint;
-        VaultStatus.Text = "Opening the saved sign-in from the system keyring…";
-
-        var lookup = Task.Run(Keyring.TryGetKey);
-        if (await Task.WhenAny(lookup, Task.Delay(TimeSpan.FromSeconds(8))) != lookup)
-        {
-            VaultStatus.Text = "The system keyring did not answer in time, so type the passphrase.";
-            UnlockError.Text = VaultStatus.Text;
-            UnlockError.IsVisible = true;
-            return;
-        }
-
-        string? stored;
-        try
-        {
-            stored = await lookup;
-        }
-        catch
-        {
-            stored = null;
-        }
-
-        if (string.IsNullOrWhiteSpace(stored))
-        {
-            VaultStatus.Text = Keyring.Status;
-            UnlockError.Text = Keyring.Status;
-            UnlockError.IsVisible = true;
-            return;
-        }
-
-        var key = Keyring.FromBase64(stored);
-        if (key is null)
-        {
-            VaultStatus.Text = "The keyring entry is unreadable, so type the passphrase.";
-            return;
-        }
-
-        var opened = SecretVault.UnlockWithKey(key);
-        if (opened is null)
-        {
-            Keyring.DeleteKey();
-            VaultStatus.Text = "The keyring key does not open the saved sign-in any more. Type the passphrase once and it will be remembered again.";
-            return;
-        }
-
-        ApplyOpened(opened.Value, "Opened from the system keyring. No passphrase was needed.");
-    }
-
-    private void ApplyOpened((byte[] Key, byte[] Salt, int Iterations, SecretVault.Payload Payload) opened, string footer)
-    {
-        _vaultKey = opened.Key;
-        _vaultSalt = opened.Salt;
-        _vaultIterations = opened.Iterations;
-        _settings.RunKey = opened.Payload.RunKey;
-        _settings.UpdateToken = opened.Payload.UpdateToken;
-
-        SetKeyFieldSilently(_settings.RunKey);
-        _loadingFields = true;
-        UpdateTokenBox.Text = _settings.UpdateToken;
-        _loadingFields = false;
-
-        UnlockError.IsVisible = false;
-        UnlockBox.Text = "";
-        UnlockUi();
-        VaultStatus.Foreground = Green;
-        VaultStatus.Text = "Saved sign-in open. The file on disk stays encrypted.";
-        VaultStateText.Text = $"Saved · {DateTime.Now:HH:mm:ss}";
-        VaultStateText.Foreground = Green;
-        UpdatePassphraseCard(true);
-        ShowSaved(DateTime.Now);
-        SetStatus(footer);
-        SetRunState("ready, not polling", Grey);
-        // The run key only exists in memory while the vault is open, so the Preparation checks
-        // read "missing" until this point. Re-run them now that it is loaded.
-        RunChecks();
-        UpdateSavedIndicators();
-
-        _ = AutoCheckForUpdateAsync();
-        if (_settings.AutoStart) _ = StartPollingAsync();
-    }
-
     /// <summary>
     /// The strip is only allowed to mention an update when one exists, so the app asks GitHub once
     /// at startup and stays quiet when there is nothing newer.
@@ -1232,157 +1064,4 @@ public partial class MainWindow : Window
         }
     }
 
-    private void KeyringBox_Changed(object? sender, RoutedEventArgs e)
-    {
-        _settings.RememberOnThisComputer = KeyringBox.IsChecked == true;
-        SettingsStore.Save(_settings);
-        VaultStatus.Foreground = Hint;
-
-        if (_settings.RememberOnThisComputer)
-        {
-            VaultStatus.Text = "Remembered on this computer: unlock once with the passphrase and the next launch opens by itself.";
-            return;
-        }
-
-        _ = Task.Run(() => Keyring.DeleteKey());
-        VaultStatus.Text = "Removed from the system keyring: the passphrase will be asked at each launch.";
-    }
-
-    private void LockUi()
-    {
-        VaultStateText.Text = "Locked";
-        VaultStateText.Foreground = Amber;
-        UpdatePassphraseCard(false);
-        _locked = true;
-        _vaultKey = null;
-        StopPolling();
-        LockOverlay.IsVisible = true;
-        UnlockError.IsVisible = false;
-        UnlockBox.Text = "";
-        _settings.RunKey = "";
-        SetKeyFieldSilently("");
-        SetRunState("locked", Grey);
-        UnlockBox.Focus();
-    }
-
-    private void SetKeyFieldSilently(string value)
-    {
-        _loadingFields = true;
-        KeyBox.Text = value;
-        _loadingFields = false;
-    }
-
-    private void UnlockUi()
-    {
-        _locked = false;
-        LockOverlay.IsVisible = false;
-    }
-
-    private void ShowPass_Changed(object? sender, RoutedEventArgs e)
-    {
-        UnlockBox.PasswordChar = ShowPassBox.IsChecked == true ? '\0' : '\u25CF';
-    }
-
-    private async void Unlock_Click(object? sender, RoutedEventArgs e)
-    {
-        var passphrase = UnlockBox.Text ?? "";
-        var opened = SecretVault.Unlock(passphrase);
-
-        if (opened is null)
-        {
-            UnlockError.Text = "The passphrase did not open it, or the file is damaged.";
-            UnlockError.IsVisible = true;
-            return;
-        }
-
-        ApplyOpened(opened.Value, "Unlocked.");
-
-        if (!_settings.RememberOnThisComputer) return;
-
-        var key = Keyring.Base64(opened.Value.Key);
-        var stored = await Task.Run(() => Keyring.StoreKey(key));
-        VaultStatus.Foreground = stored ? Green : Hint;
-        VaultStatus.Text = stored
-            ? "Saved sign-in open. The key is in the system keyring, so the next launch opens by itself. The file on disk stays encrypted."
-            : "Saved sign-in open. The keyring was not used: " + Keyring.Status;
-    }
-
-    private void Forgot_Click(object? sender, RoutedEventArgs e)
-    {
-        SecretVault.Delete();
-        _vaultKey = null;
-        _vaultSalt = Array.Empty<byte>();
-        _settings.RunKey = "";
-        SetKeyFieldSilently("");
-        UnlockUi();
-        SetRunState("idle", Grey);
-        VaultStateText.Text = "Not saved yet";
-        VaultStateText.Foreground = Hint;
-        UpdatePassphraseCard(false);
-        VaultStatus.Text = "Saved sign-in deleted. Paste the run key and save it again with a new passphrase.";
-        SetStatus("Sign in again: the old saved sign-in is gone.");
-    }
-
-    private void LockNow_Click(object? sender, RoutedEventArgs e)
-    {
-        LockUi();
-        VaultStatus.Text = "Locked. The saved sign-in is still on disk, encrypted.";
-    }
-
-    private async void SaveSignIn_Click(object? sender, RoutedEventArgs e)
-    {
-        VaultStatus.Foreground = Red;
-        SetSaveVisual(false);
-
-        var runKey = (KeyBox.Text ?? "").Trim();
-        if (runKey.Length == 0)
-        {
-            VaultStatus.Text = "Nothing saved: paste the run key first.";
-            return;
-        }
-
-        if (_vaultKey is null)
-        {
-            var passphrase = NewPassBox.Text ?? "";
-            var confirm = ConfirmPassBox.Text ?? "";
-
-            if (passphrase.Length < 8)
-            {
-                VaultStatus.Text = $"Nothing saved: the passphrase is {passphrase.Length} characters, and it needs at least 8.";
-                return;
-            }
-
-            if (!string.Equals(passphrase, confirm, StringComparison.Ordinal))
-            {
-                VaultStatus.Text = "Nothing saved: the two passphrases do not match.";
-                return;
-            }
-
-            var derived = SecretVault.Derive(passphrase);
-            _vaultKey = derived.Key;
-            _vaultSalt = derived.Salt;
-            _vaultIterations = derived.Iterations;
-        }
-
-        _settings.RunKey = runKey;
-        // The update token is part of what gets sealed, so this button must read its field too.
-        // Sealing the in-memory copy alone silently dropped a token the user had just pasted.
-        _settings.UpdateToken = (UpdateTokenBox.Text ?? "").Trim();
-
-        NewPassBox.Text = "";
-        ConfirmPassBox.Text = "";
-        SettingsStore.Save(_settings);
-
-        SetStatus(PersistSecrets(fromSignIn: true));
-        ShowSaved(DateTime.Now);
-
-        if (_settings.RememberOnThisComputer && _vaultKey is not null)
-        {
-            var key = Keyring.Base64(_vaultKey);
-            var stored = await Task.Run(() => Keyring.StoreKey(key));
-            VaultStatus.Text += stored
-                ? " The key is in the system keyring, so the next launch opens by itself."
-                : " " + Keyring.Status;
-        }
-    }
 }
