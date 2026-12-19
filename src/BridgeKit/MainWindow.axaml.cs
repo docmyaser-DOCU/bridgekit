@@ -73,8 +73,15 @@ public partial class MainWindow : Window
     private BridgeJob? _current;
     private DateTime _runStarted;
     private DispatcherTimer? _timer;
+    private DispatcherTimer? _watchdog;
     private UpdateInfo? _pendingUpdate;
     private bool _polling;
+    private DateTime _lastAttemptAt;
+    private DateTime _lastSuccessAt;
+    private DateTime _pollStartedAt;
+    private string _lastError = "";
+    private int _errorStreak;
+    private bool _authPaused;
 
     private bool _loadingFields;
     private DateTime? _savedAt;
@@ -114,14 +121,20 @@ public partial class MainWindow : Window
         EnsureLauncher();
         ApplyIcon();
 
-        Closing += (_, _) => StopPolling();
+        // Closing the window ends the process, so it is not "stop": PollingWasOn stays true and the
+        // next launch picks polling back up by itself. Only the Stop button turns the bridge off.
+        Closing += (_, _) =>
+        {
+            if (_polling) BridgeLog.Write("window closed while polling; the app is exiting");
+        };
 
         // The app opens straight into the window: there is no passphrase and no lock screen, so
         // the startup work that used to wait for the vault now just runs.
         _ = AutoCheckForUpdateAsync();
 
-        if (_settings.AutoStart && !string.IsNullOrWhiteSpace(_settings.RunKey))
+        if ((_settings.PollingWasOn || _settings.AutoStart) && !string.IsNullOrWhiteSpace(_settings.RunKey))
         {
+            BridgeLog.Write("resuming polling on launch");
             _ = StartPollingAsync();
         }
     }
@@ -521,7 +534,7 @@ public partial class MainWindow : Window
 
     private async void StartStop_Click(object? sender, RoutedEventArgs e)
     {
-        if (_polling) StopPolling();
+        if (_polling) StopPolling(explicitStop: true);
         else await StartPollingAsync();
     }
 
@@ -534,17 +547,36 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_polling) return;
+
         _polling = true;
+        _authPaused = false;
+        _errorStreak = 0;
+        _lastError = "";
+        _pollStartedAt = DateTime.UtcNow;
+        _lastAttemptAt = DateTime.UtcNow;
+        SetPollingSaved(true);
+
         StartStopButton.Content = "Stop polling";
         UpdateStartStopVisual();
         _pollCts = new CancellationTokenSource();
         BeginLogBlock("");
         AppendLog($"polling {BridgeClient.Normalize(_settings.BaseUrl)} every {_settings.PollSeconds}s");
+        BridgeLog.Write($"polling started ({BridgeClient.Normalize(_settings.BaseUrl)}, every {_settings.PollSeconds}s)");
         SetRunState("waiting for work", Amber);
+        RefreshPollStatus();
+        StartWatchdog();
 
         try
         {
             await PollLoopAsync(_pollCts.Token);
+        }
+        catch (Exception ex)
+        {
+            // Nothing may escape this async void handler: an exception here used to take the whole
+            // app down with no trace at all.
+            BridgeLog.Problem("the poll loop threw: " + ex);
+            AppendLog("polling hit an error: " + ex.Message);
         }
         finally
         {
@@ -552,29 +584,86 @@ public partial class MainWindow : Window
             StartStopButton.Content = "Start polling";
             UpdateStartStopVisual();
             if (_runState is "waiting for work") SetRunState("ready, not polling", Grey);
+            RefreshPollStatus();
         }
     }
 
-    private void StopPolling()
+    /// <summary>
+    /// Turn polling off on purpose. Only the button does that: closing the window or losing the
+    /// network is not a reason to stop, and the flag is written here and now so a crash can never
+    /// leave the app believing it was never polling.
+    /// </summary>
+    private void StopPolling(bool explicitStop = false)
     {
+        if (explicitStop && _polling)
+        {
+            SetPollingSaved(false);
+            BridgeLog.Write("polling stopped by hand");
+        }
+
+        _watchdog?.Stop();
         _pollCts?.Cancel();
         _runCts?.Cancel();
     }
 
+    private void SetPollingSaved(bool on)
+    {
+        if (_settings.PollingWasOn == on) return;
+        _settings.PollingWasOn = on;
+        try { SettingsStore.Save(_settings); } catch { /* the flag is best effort */ }
+    }
+
+    /// <summary>
+    /// Watches the loop from the outside. If polling is on and nothing has been attempted for
+    /// (3 x interval + 60s), the loop is treated as dead and started again.
+    /// </summary>
+    private void StartWatchdog()
+    {
+        _watchdog?.Stop();
+        _watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _watchdog.Tick += (_, _) =>
+        {
+            if (!_polling) return;
+
+            var limit = TimeSpan.FromSeconds(Math.Max(60, _settings.PollSeconds * 3 + 60));
+            var since = _lastAttemptAt == default ? _pollStartedAt : _lastAttemptAt;
+            if (since != default && DateTime.UtcNow - since < limit) return;
+
+            var quiet = (int)(DateTime.UtcNow - since).TotalSeconds;
+            BridgeLog.Problem($"watchdog: no claim attempt for {quiet}s, restarting the loop");
+            AppendLog($"watchdog: the loop went quiet for {quiet}s, restarting it");
+            try { _pollCts?.Cancel(); } catch { /* already gone */ }
+
+            _pollCts = new CancellationTokenSource();
+            _lastAttemptAt = DateTime.UtcNow;
+            _ = PollLoopAsync(_pollCts.Token);
+        };
+        _watchdog.Start();
+    }
+
     private async Task PollLoopAsync(CancellationToken ct)
     {
+        var backoff = new[] { 5, 15, 30, 60 };
+        var step = 0;
+
+        // One client for the whole session: a fresh HttpClient every ten seconds churned sockets
+        // and turned into "could not be reached" streaks that looked like the bridge dying.
+        using var client = BuildClient();
+
         while (!ct.IsCancellationRequested)
         {
+            var delay = Math.Max(3, _settings.PollSeconds);
+            _lastAttemptAt = DateTime.UtcNow;
+
             try
             {
-                using var client = BuildClient();
                 var claim = await client.ClaimAsync(ct);
 
-                if (claim.Paused)
-                {
-                    SetRunState("paused by the worker", Amber);
-                }
-
+                _authPaused = false;
+                _errorStreak = 0;
+                step = 0;
+                _lastSuccessAt = DateTime.UtcNow;
+                _lastError = "";
                 LastCheckText.Text = $"Last check {DateTime.Now:HH:mm:ss}";
                 if (claim.Paused) LastCheckText.Text += " · the worker is paused";
 
@@ -589,31 +678,88 @@ public partial class MainWindow : Window
             }
             catch (BridgeAuthException)
             {
+                // A rejected key is a state to show, not a reason to stop: once the key is fixed on
+                // Preparation the loop picks it up on its own within a minute.
+                _authPaused = true;
+                _lastError = "the worker rejected the run key (403)";
+                BridgeLog.Problem("claim refused: 403 (key mismatch) — retrying every 60s");
+                AppendLog("claim refused: 403 (key mismatch) — retrying every 60s");
+                SetRunState("run key rejected", Red);
+                SetStatus("The worker rejected the run key. Fix it on Preparation; polling keeps trying every minute.");
                 LastCheckText.Text = $"Last check {DateTime.Now:HH:mm:ss} · the worker rejected the run key";
-                SetStatus("The worker rejected the run key, so polling stopped. Check OC_RUN_KEY on the worker.");
-                AppendLog("claim refused: 403 (key mismatch)");
-                StopPolling();
-                return;
+                delay = 60;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return;
             }
             catch (Exception ex)
             {
-                LastCheckText.Text = $"Last check {DateTime.Now:HH:mm:ss} · the worker could not be reached";
+                _errorStreak++;
+                _lastError = ShortError(ex);
+                BridgeLog.Problem("claim failed: " + ex.GetType().Name + ": " + ex.Message);
                 AppendLog("claim failed: " + ex.Message);
+                LastCheckText.Text = $"Last check {DateTime.Now:HH:mm:ss} · the worker could not be reached";
+                delay = backoff[Math.Min(step, backoff.Length - 1)];
+                step++;
             }
 
+            RefreshPollStatus(delay);
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, _settings.PollSeconds)), ct);
+                await Task.Delay(TimeSpan.FromSeconds(delay), ct);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
         }
+    }
+
+    /// <summary>The one line that answers "is it working, and if not why" without reading the log.</summary>
+    private void RefreshPollStatus(int? nextIn = null)
+    {
+        if (PollStatusText is null) return;
+
+        if (!_polling)
+        {
+            var when = _lastSuccessAt == default ? "never" : _lastSuccessAt.ToLocalTime().ToString("HH:mm:ss");
+            PollStatusText.Text = $"Not polling · last successful check {when}";
+            RecentErrorsText.IsVisible = false;
+            return;
+        }
+
+        var parts = new List<string>();
+        parts.Add(_lastSuccessAt == default
+            ? "no successful check yet"
+            : $"last successful check {_lastSuccessAt.ToLocalTime():HH:mm:ss}");
+        if (_authPaused) parts.Add("run key rejected, retrying every 60s");
+        if (_errorStreak > 0) parts.Add($"{_errorStreak} failed attempts in a row");
+        if (!string.IsNullOrWhiteSpace(_lastError)) parts.Add("last error: " + _lastError);
+        if (nextIn is not null) parts.Add($"next try in {nextIn}s");
+        PollStatusText.Text = string.Join(" · ", parts);
+
+        var errors = BridgeLog.RecentErrors;
+        if (errors.Count == 0)
+        {
+            RecentErrorsText.IsVisible = false;
+            return;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("Recent errors (newest first):");
+        foreach (var line in errors) sb.AppendLine("  " + line);
+        RecentErrorsText.Text = sb.ToString().TrimEnd();
+        RecentErrorsText.IsVisible = true;
+    }
+
+    private static string ShortError(Exception ex)
+    {
+        var text = (ex.Message ?? "").Replace("\n", " ").Trim();
+        var cut = text.IndexOf('\n');
+        if (cut >= 0) text = text[..cut];
+        if (text.Length > 120) text = text[..120] + "…";
+        return ex.GetType().Name + ": " + text;
     }
 
     private static string ShortId(string id) => id.Length <= 6 ? id : "…" + id[^4..];

@@ -41,6 +41,13 @@ public sealed class AppSettings
     public bool AutoStart { get; set; } = false;
 
     /// <summary>
+    /// Whether polling was running when the app last changed that state. Saved the moment polling
+    /// starts or stops, not when the window closes, because a crash never gets to the close
+    /// handler. On launch this is what brings the bridge back without anyone pressing Start.
+    /// </summary>
+    public bool PollingWasOn { get; set; } = false;
+
+    /// <summary>
     /// Pull the local DOCU checkout (/home/mohamed/docu) up to date before a task starts.
     /// The pull runs outside the sandbox, because the sandbox mounts everything read-only except
     /// the work directory, so git could never write .git from inside it. Pull only, and it never
