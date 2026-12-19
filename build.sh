@@ -19,6 +19,16 @@ dotnet publish "$ROOT/src/BridgeKit/BridgeKit.csproj" \
 
 chmod +x "$OUT/wasla"
 
+# Bridge Kit 0.4.x updaters look for a file called BridgeKit in the tarball, then restart it after
+# swapping the folder. The shim hands that restart to the real binary next to it, so pressing
+# Update in 0.4.6 lands on wasla instead of failing with "no BridgeKit executable".
+cat > "$OUT/BridgeKit" <<'SHIM'
+#!/bin/sh
+# Started by a Bridge Kit updater that expects a binary with this name.
+exec "$(dirname "$0")/wasla" "$@"
+SHIM
+chmod 755 "$OUT/BridgeKit"
+
 echo "== packaging"
 # The tarball holds one top-level bridgekit/ folder, so a plain `tar -xzf` gives a single
 # directory instead of 200+ loose files in the current one.
