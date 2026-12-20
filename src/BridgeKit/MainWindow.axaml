@@ -323,6 +323,11 @@
                   </StackPanel>
                   <CheckBox x:Name="KeyringBox" Content="Open without asking on this computer (system keyring)"
                             Margin="0,12,0,0" Click="KeyringBox_Changed" />
+
+                  <CheckBox x:Name="AllowCommandsBox" Content="Allow named commands from the queue (runs outside the sandbox)"
+                            Margin="0,12,0,0" Click="AllowCommandsBox_Changed" />
+                  <TextBlock Classes="hint" Margin="0,6,0,0" TextWrapping="Wrap"
+                             Text="Off by default. When it is on, a queued task can name one of six fixed commands (providers.list, config.sha, config.chain.write, provider.key.set, log.tail, bridge.state). No shell, no paths from the queue." />
                   <TextBlock x:Name="StorageText" Text="Storage: checking…" Foreground="#7C8899"
                              FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
                   <TextBlock x:Name="VaultStatus" Classes="hint" Margin="0,8,0,0"

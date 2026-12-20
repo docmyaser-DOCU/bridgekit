@@ -140,6 +140,7 @@ public partial class MainWindow : Window
         WorkDirBox.Text = _settings.WorkspaceDir;
         MaxRunBox.Text = _settings.MaxRunSeconds.ToString(CultureInfo.InvariantCulture);
         SandboxBox.IsChecked = _settings.UseSandbox;
+        AllowCommandsBox.IsChecked = _settings.AllowCommands;
         AutoStartBox.IsChecked = _settings.AutoStart;
         UpdateTokenBox.Text = _settings.UpdateToken;
         KeyringBox.IsChecked = _settings.RememberOnThisComputer;
@@ -304,6 +305,7 @@ public partial class MainWindow : Window
         _settings.WorkspaceDir = (WorkDirBox.Text ?? "").Trim();
         _settings.MaxRunSeconds = ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400);
         _settings.UseSandbox = SandboxBox.IsChecked == true;
+        _settings.AllowCommands = AllowCommandsBox.IsChecked == true;
         _settings.AutoStart = AutoStartBox.IsChecked == true;
         _settings.UpdateToken = (UpdateTokenBox.Text ?? "").Trim();
     }
@@ -673,7 +675,7 @@ public partial class MainWindow : Window
         RefreshJobs();
 
         JobIdText.Text = job.Id;
-        JobPromptText.Text = job.Prompt;
+        JobPromptText.Text = string.IsNullOrWhiteSpace(job.Cmd) ? job.Prompt : "command: " + job.Cmd;
         JobStateText.IsVisible = false;
         DropButton.IsVisible = true;
         ElapsedBar.Maximum = Math.Max(1, _settings.MaxRunSeconds);
@@ -689,7 +691,19 @@ public partial class MainWindow : Window
         RunOutcome outcome;
         try
         {
-            outcome = await runner.RunAsync(job.Prompt, AppendLog, _runCts.Token);
+            if (!string.IsNullOrWhiteSpace(job.Cmd))
+            {
+                // A named command runs in this process, outside the sandbox, and only when the
+                // user has turned commands on. The vocabulary lives in CommandRunner.
+                outcome = _settings.AllowCommands
+                    ? await CommandRunner.RunAsync(job.Cmd!, job.Payload, AppendLog, _runCts.Token)
+                    : new RunOutcome(false, "failed",
+                        "failed: named commands are off in this app (Advanced -> allow named commands)\n", -1, false);
+            }
+            else
+            {
+                outcome = await runner.RunAsync(job.Prompt, AppendLog, _runCts.Token);
+            }
         }
         catch (Exception ex)
         {
@@ -1230,6 +1244,12 @@ public partial class MainWindow : Window
         {
             // A quiet check never speaks: the button on Advanced is there for a real answer.
         }
+    }
+
+    private void AllowCommandsBox_Changed(object? sender, RoutedEventArgs e)
+    {
+        _settings.AllowCommands = AllowCommandsBox.IsChecked == true;
+        SettingsStore.Save(_settings);
     }
 
     private void KeyringBox_Changed(object? sender, RoutedEventArgs e)

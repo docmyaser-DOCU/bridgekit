@@ -39,6 +39,13 @@ public sealed class AppSettings
     /// <summary>Start polling as soon as the window opens.</summary>
     public bool AutoStart { get; set; } = false;
 
+    /// <summary>
+    /// Named commands from the queue (outside the sandbox) are off until the user turns them on.
+    /// The vocabulary itself is fixed in CommandRunner; this switch only decides whether the app
+    /// will run one at all.
+    /// </summary>
+    public bool AllowCommands { get; set; } = false;
+
     /// <summary>owner/repo used by the Update button.</summary>
     public string UpdateRepo { get; set; } = "docmyaser-DOCU/bridgekit";
 

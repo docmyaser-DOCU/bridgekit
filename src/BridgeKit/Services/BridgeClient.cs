@@ -15,7 +15,9 @@ public sealed record BridgeJob(
     string State,
     string? QueuedAt,
     string? ClaimedAt,
-    int Attempt);
+    int Attempt,
+    string? Cmd = null,
+    string? Payload = null);
 
 public sealed record ClaimResult(bool Ok, bool Paused, BridgeJob? Job, string Raw);
 
@@ -73,13 +75,16 @@ public sealed class BridgeClient : IDisposable
         BridgeJob? job = null;
         if (root.TryGetProperty("job", out var j) && j.ValueKind == JsonValueKind.Object)
         {
+            var envelope = CommandEnvelope.Parse(Str(j, "prompt"));
             job = new BridgeJob(
                 Id: Str(j, "id"),
                 Prompt: Str(j, "prompt"),
                 State: Str(j, "state", "running"),
                 QueuedAt: NullableStr(j, "at"),
                 ClaimedAt: NullableStr(j, "claimed_at"),
-                Attempt: Int(j, "attempt"));
+                Attempt: Int(j, "attempt"),
+                Cmd: envelope?.Name,
+                Payload: envelope?.Payload);
         }
 
         return new ClaimResult(true, paused, job, raw);
@@ -170,4 +175,48 @@ public sealed class BridgeClient : IDisposable
     }
 
     public void Dispose() => _http.Dispose();
+}
+
+/// <summary>
+/// A named command travels in the task text, because the worker contract carries one string and
+/// the deployed worker cannot be changed without a redeploy. The shape is fixed and narrow:
+///
+///     @@cmd:providers.list@@
+///     @@cmd:config.chain.write:&lt;base64url of the JSON payload&gt;@@
+///
+/// Anything that does not match exactly is an ordinary task and runs in the sandbox as before.
+/// The name is still checked against CommandRunner's list before it can do anything.
+/// </summary>
+public sealed record CommandEnvelope(string Name, string? Payload)
+{
+    private static readonly System.Text.RegularExpressions.Regex Shape = new(
+        "^@@cmd:([a-z][a-z0-9._-]{2,40})(?::([A-Za-z0-9_\\-=]+))?@@$",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public static CommandEnvelope? Parse(string? prompt)
+    {
+        var text = (prompt ?? "").Trim();
+        if (text.Length == 0 || text.Length > 20000) return null;
+        var match = Shape.Match(text);
+        if (!match.Success) return null;
+
+        var name = match.Groups[1].Value;
+        string? payload = null;
+        if (match.Groups[2].Success)
+        {
+            try
+            {
+                var raw = match.Groups[2].Value.Replace('-', '+').Replace('_', '/');
+                if (raw.Length % 4 == 2) raw += "==";
+                else if (raw.Length % 4 == 3) raw += "=";
+                payload = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(raw));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        return new CommandEnvelope(name, payload);
+    }
 }
