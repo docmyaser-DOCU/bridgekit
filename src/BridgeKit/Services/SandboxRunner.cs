@@ -168,16 +168,15 @@ public sealed class SandboxRunner
                 if (Directory.Exists(sysDir)) sandboxArgs.AddRange(new[] { "--ro-bind", sysDir, sysDir });
             }
 
-            // (٢٠ ديسمبر) مفاتيح opencode: الملفات اللي في ~/.local/share/opencode وبس —
-            // مش الفولدر كله، ومش البيت، ومش ~/.ssh. الدليل إن opencode بيقراها من هنا:
-            // مهمة موديل على 0.5.6 رجعت OK في ٧ ثواني (٢٠/١٢ ٧:١٤م) وكان --ro-bind / / شغال.
+            // (٢٠ ديسمبر) مجلد بيانات opencode: قراءة/كتابة، وبالمسار الحقيقي.
+            // جواه auth.json + opencode.db (٧٤٩ ميجا) + -wal + -shm، وopencode **بيكتب**
+            // في الداتابيز، فـro-bind كان هيكسره. ومجلد العمل فيه symlink بيشاور على
+            // المسار ده، فلازم يكون موجود جوه الساندبوكس بنفس الشكل.
+            // ده مجلد بيانات opencode نفسه — مش البيت، ومش ~/.ssh.
             var ocData = Path.Combine(CommandRunner.Home, ".local", "share", "opencode");
             if (Directory.Exists(ocData))
             {
-                foreach (var keyFile in Directory.EnumerateFiles(ocData, "*.json", SearchOption.TopDirectoryOnly))
-                {
-                    sandboxArgs.AddRange(new[] { "--ro-bind", keyFile, keyFile });
-                }
+                sandboxArgs.AddRange(new[] { "--bind", ocData, ocData });
             }
 
             // (٢٠ ديسمبر) الـrunner لازم يبقى ظاهر جوه الساندبوكس: /tmp بقى tmpfs خاص،
