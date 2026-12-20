@@ -15,7 +15,9 @@ public sealed record BridgeJob(
     string State,
     string? QueuedAt,
     string? ClaimedAt,
-    int Attempt);
+    int Attempt,
+    string? Cmd = null,
+    string? Payload = null);
 
 public sealed record ClaimResult(bool Ok, bool Paused, BridgeJob? Job, string Raw);
 
@@ -73,13 +75,16 @@ public sealed class BridgeClient : IDisposable
         BridgeJob? job = null;
         if (root.TryGetProperty("job", out var j) && j.ValueKind == JsonValueKind.Object)
         {
+            var envelope = CommandEnvelope.Parse(Str(j, "prompt"));
             job = new BridgeJob(
                 Id: Str(j, "id"),
                 Prompt: Str(j, "prompt"),
                 State: Str(j, "state", "running"),
                 QueuedAt: NullableStr(j, "at"),
                 ClaimedAt: NullableStr(j, "claimed_at"),
-                Attempt: Int(j, "attempt"));
+                Attempt: Int(j, "attempt"),
+                Cmd: envelope?.Name,
+                Payload: envelope?.Payload);
         }
 
         return new ClaimResult(true, paused, job, raw);
@@ -170,4 +175,59 @@ public sealed class BridgeClient : IDisposable
     }
 
     public void Dispose() => _http.Dispose();
+}
+
+/// <summary>
+/// A command travels in the task text, because the worker contract carries one string and the
+/// deployed worker cannot be changed without a redeploy. Two shapes, both exact:
+///
+///     @@sh:df -h@@                     a free command for bash -lc
+///     @@cmd:providers.list@@           one of the quick commands
+///     @@cmd:config.chain.write:<b64>@@ a quick command with a JSON payload
+///
+/// A task that is not exactly one of these runs through opencode in the sandbox as before.
+/// </summary>
+public sealed record CommandEnvelope(string Name, string? Payload)
+{
+    public const string ShellName = "sh";
+    private const string ShellOpen = "@@sh:";
+    private const string Close = "@@";
+
+    private static readonly System.Text.RegularExpressions.Regex Shape = new(
+        "^@@cmd:([a-z][a-z0-9._-]{2,40})(?::([A-Za-z0-9_\\-=]+))?@@$",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public static CommandEnvelope? Parse(string? prompt)
+    {
+        var text = (prompt ?? "").Trim();
+        if (text.Length == 0 || text.Length > 20000) return null;
+
+        if (text.StartsWith(ShellOpen, StringComparison.Ordinal) && text.EndsWith(Close, StringComparison.Ordinal))
+        {
+            var body = text.Substring(ShellOpen.Length, text.Length - ShellOpen.Length - Close.Length);
+            return body.Trim().Length == 0 ? null : new CommandEnvelope(ShellName, body);
+        }
+
+        var match = Shape.Match(text);
+        if (!match.Success) return null;
+
+        var name = match.Groups[1].Value;
+        string? payload = null;
+        if (match.Groups[2].Success)
+        {
+            try
+            {
+                var raw = match.Groups[2].Value.Replace('-', '+').Replace('_', '/');
+                if (raw.Length % 4 == 2) raw += "==";
+                else if (raw.Length % 4 == 3) raw += "=";
+                payload = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(raw));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        return new CommandEnvelope(name, payload);
+    }
 }

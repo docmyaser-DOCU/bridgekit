@@ -109,7 +109,7 @@ release. Pressing **Check for updates** asks
   running copy, and hands the swap to a small script that waits for this process to exit,
   replaces the directory and starts the new binary.
 
-The repo is private today, so put a read-only token in the update token field and the check and
+The repo is public, so no token is needed; the field is still there for a private fork. Put a read-only token in the update token field and the check and
 the download will use it. Releasing is: `VERSION=0.5.0 ./build.sh`, then create a release tagged
 `v0.5.0` and attach `publish/wasla-0.5.0-linux-x64.tar.gz`.
 

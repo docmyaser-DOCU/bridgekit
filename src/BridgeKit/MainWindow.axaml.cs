@@ -153,6 +153,7 @@ public partial class MainWindow : Window
         MaxRunBox.Text = _settings.MaxRunSeconds.ToString(CultureInfo.InvariantCulture);
         SandboxBox.IsChecked = _settings.UseSandbox;
         RefreshDocuBox.IsChecked = _settings.RefreshDocuBeforeRun;
+        AllowCommandsBox.IsChecked = _settings.AllowCommands;
         AutoStartBox.IsChecked = _settings.AutoStart;
         UpdateTokenBox.Text = _settings.UpdateToken;
         _loadingFields = false;
@@ -168,6 +169,13 @@ public partial class MainWindow : Window
     {
         var seconds = ParseInt(PollBox.Text, _settings.PollSeconds, 3, 3600);
         SignInHint.Text = $"This machine checks for work every {seconds} seconds. Nothing connects to it.";
+    }
+
+    private void AllowCommandsBox_Changed(object? sender, RoutedEventArgs e)
+    {
+        _settings.AllowCommands = AllowCommandsBox.IsChecked == true;
+        try { SettingsStore.Save(_settings); } catch { /* the flag is best effort */ }
+        AppendLog("commands from the queue: " + (_settings.AllowCommands ? "on" : "off"));
     }
 
     private void Field_Changed(object? sender, TextChangedEventArgs e)
@@ -278,6 +286,7 @@ public partial class MainWindow : Window
         _settings.MaxRunSeconds = ParseInt(MaxRunBox.Text, _settings.MaxRunSeconds, 30, 400);
         _settings.UseSandbox = SandboxBox.IsChecked == true;
         _settings.RefreshDocuBeforeRun = RefreshDocuBox.IsChecked == true;
+        _settings.AllowCommands = AllowCommandsBox.IsChecked == true;
         _settings.AutoStart = AutoStartBox.IsChecked == true;
         _settings.UpdateToken = (UpdateTokenBox.Text ?? "").Trim();
     }
@@ -783,7 +792,8 @@ public partial class MainWindow : Window
         RefreshJobs();
 
         JobIdText.Text = job.Id;
-        JobPromptText.Text = job.Prompt;
+        var commandText = CommandRunner.IsCommandText(job.Prompt) ? CommandRunner.DisplayText(job.Prompt) : null;
+        JobPromptText.Text = commandText ?? job.Prompt;
         JobStateText.IsVisible = false;
         DropButton.IsVisible = true;
         ElapsedBar.Maximum = Math.Max(1, _settings.MaxRunSeconds);
@@ -799,7 +809,21 @@ public partial class MainWindow : Window
         RunOutcome outcome;
         try
         {
-            outcome = await runner.RunAsync(job.Prompt, AppendLog, _runCts.Token);
+            var envelope = CommandEnvelope.Parse(job.Prompt);
+            if (envelope is null)
+            {
+                outcome = await runner.RunAsync(job.Prompt, AppendLog, _runCts.Token);
+            }
+            else if (!_settings.AllowCommands)
+            {
+                outcome = new RunOutcome(false, "failed",
+                    "failed: this task is a command, and commands from the queue are off.\n" +
+                    "Turn them on in Advanced: Allow commands from the queue.\n", -1, false);
+            }
+            else
+            {
+                outcome = await CommandRunner.RunAsync(envelope.Name, envelope.Payload, AppendLog, _runCts.Token);
+            }
         }
         catch (Exception ex)
         {

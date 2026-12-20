@@ -322,6 +322,20 @@
                 </StackPanel>
               </Border>
 
+              <Border Classes="card" Padding="22,20">
+                <StackPanel>
+                  <TextBlock Text="Commands from the queue" FontWeight="SemiBold" Foreground="#E8EDF4" FontSize="14" />
+                  <CheckBox x:Name="AllowCommandsBox" Content="Allow commands from the queue (they run on this machine, outside the sandbox)"
+                            Margin="0,12,0,0" Foreground="#93A1B3" Click="AllowCommandsBox_Changed" />
+                  <TextBlock Classes="hint" TextWrapping="Wrap" Margin="0,6,0,0"
+                             Text="Off by default. While it is on, a task that is exactly @@sh:your command@@ runs as you, outside bubblewrap, with a 180-second limit. Anything else still goes to the runner in the sandbox." />
+                  <TextBlock Classes="hint" TextWrapping="Wrap" Margin="0,4,0,0"
+                             Text="Every run is written to ~/.config/wasla/commands.log and shows on the Tasks screen with its exit code and the first and last lines of output. Anything that looks like a key is masked to its last four characters before it reaches a log." />
+                  <TextBlock Classes="hint" TextWrapping="Wrap" Margin="0,4,0,0"
+                             Text="Quick commands, if you want a shortcut: @@cmd:providers.list@@, @@cmd:config.sha@@, @@cmd:log.tail@@, @@cmd:bridge.state@@, @@cmd:config.chain.write:&lt;base64 JSON&gt;@@, @@cmd:provider.key.set:&lt;base64 JSON&gt;@@" />
+                </StackPanel>
+              </Border>
+
             </StackPanel>
           </ScrollViewer>
         </TabItem>
