@@ -154,18 +154,26 @@ public sealed class SandboxRunner
 
         if (sandboxed)
         {
-            // Read-only system, writable work directory, private /tmp, dies with the app.
+            // (٢٠ ديسمبر) حصر الملفات: النظام قراءة فقط، ومفيش bind للبيت كله.
+            // قبل كده كان "--ro-bind / /" يعني أي مهمة تقرا ~/.ssh و~/.vault
+            // وبروفايلات المتصفح وكل اللابتوب. دلوقتي: مجلدات النظام بس + workDir.
             var sandboxArgs = new List<string>
             {
-                "--ro-bind", "/", "/",
                 "--dev", "/dev",
                 "--proc", "/proc",
                 "--tmpfs", "/tmp",
             };
-
-            if (runner.StartsWith("/tmp/", StringComparison.Ordinal))
+            foreach (var sysDir in new[] { "/usr", "/usr/local", "/bin", "/sbin", "/lib", "/lib64", "/etc" })
             {
-                // /tmp is a private tmpfs inside the sandbox, so a runner that lives there would vanish.
+                if (Directory.Exists(sysDir)) sandboxArgs.AddRange(new[] { "--ro-bind", sysDir, sysDir });
+            }
+
+            // (٢٠ ديسمبر) الـrunner لازم يبقى ظاهر جوه الساندبوكس: /tmp بقى tmpfs خاص،
+            // وأي مسار بره مجلدات النظام (زي ~/.local/bin/opencode) مش مربوط أصلًا.
+            var runnerCovered = new[] { "/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/etc/" }
+                .Any((p) => runner.StartsWith(p, StringComparison.Ordinal));
+            if (!runnerCovered)
+            {
                 sandboxArgs.AddRange(new[] { "--ro-bind", runner, runner });
             }
 
